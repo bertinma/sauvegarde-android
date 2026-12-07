@@ -38,6 +38,8 @@ pub struct CopyPlan {
     pub skipped_bytes: u64,
     /// Somme des tailles des `jobs`.
     pub total_bytes: u64,
+    /// Supprimer les `._nom` que macOS ajoute sur un disque FAT32 ou exFAT (voir `appledouble`).
+    pub tidy_apple_double: bool,
 }
 
 /// Ce que le plan a besoin de savoir du disque de destination.
@@ -92,6 +94,7 @@ pub fn plan_copy(
         skipped_files: 0,
         skipped_bytes: 0,
         total_bytes: 0,
+        tidy_apple_double: false,
     };
     let mut reserved: HashSet<String> = HashSet::new();
 

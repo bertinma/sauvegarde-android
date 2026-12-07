@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use filetime::FileTime;
 use serde::Serialize;
 
+use super::appledouble;
 use super::checks::dest_error_code;
 use super::names::{MAX_NAME_BYTES, truncate_keep_ext};
 use super::plan::{CopyJob, CopyPlan};
@@ -267,6 +268,14 @@ fn wait_storage(dev: &dyn Device, remote: &str, cancel: &AtomicBool) -> bool {
     }
 }
 
+/// Crée `dir` et ses parents ; renvoie ceux qui n'existaient pas, du plus haut au plus bas.
+fn create_dirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut missing: Vec<PathBuf> = dir.ancestors().take_while(|d| !d.exists()).map(Path::to_path_buf).collect();
+    missing.reverse();
+    fs::create_dir_all(dir)?;
+    Ok(missing)
+}
+
 /// `nom.part` à côté du fichier final, raccourci si besoin pour rester sous 255 octets.
 pub(crate) fn part_path(local: &Path) -> PathBuf {
     let name = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -277,12 +286,16 @@ pub(crate) fn part_path(local: &Path) -> PathBuf {
 fn copy_one(
     dev: &dyn Device,
     job: &CopyJob,
+    tidy: bool,
     cancel: &AtomicBool,
     meter: &mut Meter,
     emit: &mut dyn FnMut(EngineEvent),
 ) -> Result<Copied, Failure> {
     if let Some(parent) = job.local.parent() {
-        fs::create_dir_all(parent).map_err(|e| local_failure(e, "création du dossier", parent))?;
+        let created = create_dirs(parent).map_err(|e| local_failure(e, "création du dossier", parent))?;
+        if tidy {
+            created.iter().for_each(|d| appledouble::remove_for(d));
+        }
     }
     let part = part_path(&job.local);
     let file = File::create(&part).map_err(|e| local_failure(e, "création de", &part))?;
@@ -323,6 +336,9 @@ fn copy_one(
             if let Err(e) = filetime::set_file_mtime(&job.local, FileTime::from_unix_time(job.mtime, 0)) {
                 log::warn!("date non réglée sur {} : {e}", job.local.display());
             }
+            if tidy {
+                appledouble::remove_for(&job.local);
+            }
             Ok(Copied::Done(n))
         }
     }
@@ -362,7 +378,7 @@ pub fn run_copy(
                 meter.finish_file(job.size, emit);
                 meter.reset_rate();
             };
-            match copy_one(dev, job, &ctl.cancel, &mut meter, emit) {
+            match copy_one(dev, job, plan.tidy_apple_double, &ctl.cancel, &mut meter, emit) {
                 Ok(Copied::Done(n)) => {
                     report.copied_files += 1;
                     report.copied_bytes += n;
@@ -624,6 +640,59 @@ mod tests {
         assert_eq!(std::fs::read(tmp.path().join("Movies/a.mp4")).unwrap(), b"0123456789");
         assert!(events.contains(&EngineEvent::Resumed));
         assert!(part_files(tmp.path()).is_empty());
+    }
+
+    /// Sur FAT32/exFAT, macOS crée `._nom` à côté de chaque fichier et dossier que l'app crée.
+    /// Le disque de test est en APFS : on pose ces fichiers à la main.
+    fn fat_disk_with_sidecars() -> (tempfile::TempDir, MemDevice, CopyPlan) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir(root.join("DCIM")).unwrap();
+        for f in ["._DCIM", "._Music", "DCIM/._a.jpg", "DCIM/._autre.jpg"] {
+            std::fs::write(root.join(f), b"AppleDouble").unwrap();
+        }
+        let dev = MemDevice::new("S").with_file("/sdcard/DCIM/a.jpg", b"a", MTIME).with_file(
+            "/sdcard/Music/b.mp3",
+            b"b",
+            MTIME,
+        );
+        let plan = plan_for(root, &[entry("/sdcard/DCIM/a.jpg", 1), entry("/sdcard/Music/b.mp3", 1)]);
+        (tmp, dev, plan)
+    }
+
+    #[test]
+    fn on_fat_disks_the_sidecars_of_what_the_copy_creates_are_removed() {
+        let (tmp, dev, mut plan) = fat_disk_with_sidecars();
+        plan.tidy_apple_double = true;
+        let (report, _) = run(&dev, &plan, &FakeReconnect::new(true));
+        assert_eq!(report.copied_files, 2);
+        let root = tmp.path();
+        // Celui du fichier copié et celui du dossier créé partent…
+        assert!(!root.join("DCIM/._a.jpg").exists());
+        assert!(!root.join("._Music").exists());
+        // … pas ceux d'un dossier qui existait déjà ni d'un autre fichier.
+        assert!(root.join("._DCIM").exists());
+        assert!(root.join("DCIM/._autre.jpg").exists());
+        assert_eq!(std::fs::read(root.join("DCIM/a.jpg")).unwrap(), b"a");
+    }
+
+    #[test]
+    fn sidecars_are_left_alone_unless_the_plan_asks() {
+        let (tmp, dev, plan) = fat_disk_with_sidecars();
+        assert!(!plan.tidy_apple_double);
+        run(&dev, &plan, &FakeReconnect::new(true));
+        for f in ["._DCIM", "._Music", "DCIM/._a.jpg", "DCIM/._autre.jpg"] {
+            assert!(tmp.path().join(f).exists(), "{f}");
+        }
+    }
+
+    #[test]
+    fn create_dirs_lists_the_folders_it_made_from_the_top() {
+        let tmp = tempfile::tempdir().unwrap();
+        let deep = tmp.path().join("Tel/DCIM/Camera");
+        assert_eq!(create_dirs(&deep).unwrap(), [tmp.path().join("Tel"), tmp.path().join("Tel/DCIM"), deep.clone()]);
+        assert!(deep.is_dir());
+        assert!(create_dirs(&deep).unwrap().is_empty());
     }
 
     #[test]

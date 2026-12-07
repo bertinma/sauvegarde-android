@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::adb::device::AdbDevice;
 use crate::adb::server::AdbServer;
 use crate::adb::types::RemoteEntry;
+use crate::backup::appledouble;
 use crate::backup::checks::{self, FsKind, Preflight};
 use crate::backup::engine::{CopyControl, run_copy};
 use crate::backup::plan::{self, Rejected};
@@ -302,18 +303,23 @@ fn prepare(
     fallback_name: &str,
 ) -> Result<(plan::CopyPlan, PreparedBackup), AppError> {
     let files = files_for(dev, selection, sd_cards)?;
+    let kind = checks::fs_kind(dest);
+    let tidy = appledouble::needs_cleanup(&kind);
     let mut reg = registry::load(dest);
     let folder = match registry::folder_for(&reg, serial) {
         Some(folder) => folder,
         None => {
             let folder = registry::assign(&mut reg, serial, fallback_name);
             registry::save(dest, &reg).map_err(dest_error)?;
+            if tidy {
+                appledouble::remove_for(&dest.join(registry::REGISTRY_FILE));
+            }
             folder
         }
     };
     let today = chrono::Local::now().date_naive();
     let mut plan = plan::plan_copy(serial, &files, &dest.join(&folder), sd_cards, &plan::RealFs, today);
-    let kind = checks::fs_kind(dest);
+    plan.tidy_apple_double = tidy;
     checks::apply_fat_limit(&mut plan, &kind);
     let available = checks::free_space(dest).map_err(dest_error)?;
     let prepared = PreparedBackup {
@@ -531,6 +537,38 @@ mod tests {
         let (_, again) = prepare(&dev, &serial, tmp.path(), Selection::Categories { ids }, &[], "Test").unwrap();
         assert_eq!(again.to_copy_files, 0);
         assert_eq!(again.skipped_files, prepared.to_copy_files);
+    }
+
+    /// Sur un disque FAT32 ou exFAT vide (`ADB_DEST`, sur Mac), la copie ne laisse aucun
+    /// fichier caché `._nom` à côté de ce qu'elle crée.
+    #[test]
+    #[ignore]
+    fn live_fat_disk_gets_no_apple_double_files() {
+        let adb = std::env::var("ADB_PATH").expect("ADB_PATH");
+        let serial = std::env::var("ADB_SERIAL").expect("ADB_SERIAL");
+        let dest = PathBuf::from(std::env::var("ADB_DEST").expect("ADB_DEST"));
+        assert!(appledouble::needs_cleanup(&checks::fs_kind(&dest)), "ADB_DEST : un disque FAT32 ou exFAT, sur Mac");
+        let server = Arc::new(AdbServer::new(adb.into()));
+        server.ensure_started().unwrap();
+        let dev = AdbDevice::connect(server, &serial).unwrap();
+        let paths = vec!["/sdcard/Documents".to_string(), "/sdcard/Music".to_string()];
+        let (plan, prepared) = prepare(&dev, &serial, &dest, Selection::Paths { paths }, &[], "Test").unwrap();
+        assert!(prepared.to_copy_files > 0);
+        let report = run_copy(&dev, &plan, &CopyControl::default(), &NoReconnect, &mut |_| {});
+        assert_eq!(report.copied_files, prepared.to_copy_files);
+        let mut left = Vec::new();
+        let mut stack = vec![dest.clone()];
+        while let Some(dir) = stack.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with("._") {
+                    left.push(e.path());
+                } else if e.path().is_dir() && name != ".fseventsd" {
+                    stack.push(e.path());
+                }
+            }
+        }
+        assert!(left.is_empty(), "{left:#?}");
     }
 
     /// Note chaque échec de lecture, pour voir ce que renvoie l'émulateur pendant une coupure.

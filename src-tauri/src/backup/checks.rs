@@ -167,6 +167,7 @@ mod tests {
             rejected: vec![],
             skipped_files: 0,
             skipped_bytes: 0,
+            tidy_apple_double: false,
         }
     }
 
