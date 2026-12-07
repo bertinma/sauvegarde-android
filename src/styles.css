@@ -1,0 +1,135 @@
+/* Sauvegarde Android — une interface calme pour des proches peu à l'aise avec l'informatique.
+   Une seule audace : le gros bouton jaune « touche physique ». Tout le reste reste sobre. */
+
+:root {
+  --sauge: #e8ede4;      /* fond */
+  --papier: #fafbf7;     /* surfaces */
+  --ligne: #c9d3c5;      /* séparations */
+  --encre: #1e2a22;      /* texte */
+  --mousse: #56645a;     /* texte secondaire */
+  --tournesol: #f4c430;  /* action principale */
+  --brique: #b33a2b;     /* erreurs */
+
+  --t-small: 0.875rem;
+  --t-body: 1.0625rem;
+  --t-lead: 1.3125rem;
+  --t-title: 2.125rem;
+
+  font-family: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  font-size: 100%;
+  line-height: 1.5;
+  color: var(--encre);
+  background: var(--sauge);
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+#root { min-height: 100vh; display: flex; flex-direction: column; }
+
+.app-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.875rem 2rem;
+  font-size: var(--t-small);
+  font-weight: 700;
+  color: var(--mousse);
+}
+
+.screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 1rem 2rem 3rem;
+  max-width: 40rem;
+  width: 100%;
+  margin: 0 auto 0 12%;
+}
+
+h1 {
+  font-size: var(--t-title);
+  line-height: 1.15;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin: 0 0 1rem;
+  max-width: 18ch;
+}
+
+p { font-size: var(--t-body); margin: 0 0 1rem; max-width: 34em; }
+.lead { font-size: var(--t-lead); line-height: 1.45; color: var(--encre); }
+.muted { color: var(--mousse); }
+
+a, .link {
+  color: var(--encre);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 2px;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+:focus-visible { outline: 3px solid var(--encre); outline-offset: 3px; border-radius: 4px; }
+
+/* Bouton principal : une touche qu'on enfonce. */
+.btn {
+  font: inherit;
+  font-weight: 700;
+  font-size: var(--t-body);
+  border-radius: 14px;
+  padding: 0.85rem 1.6rem;
+  border: 2px solid var(--encre);
+  cursor: pointer;
+  color: var(--encre);
+  background: transparent;
+}
+.btn-primary {
+  background: var(--tournesol);
+  box-shadow: 0 4px 0 var(--encre);
+  transition: transform 60ms ease-out, box-shadow 60ms ease-out;
+}
+.btn-primary:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--encre); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
+
+.check {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  font-size: var(--t-body);
+  font-weight: 700;
+  margin: 1.5rem 0;
+  cursor: pointer;
+}
+.check input { width: 1.375rem; height: 1.375rem; accent-color: var(--encre); margin: 0; }
+
+.progress {
+  height: 1rem;
+  border: 2px solid var(--encre);
+  border-radius: 999px;
+  background: var(--papier);
+  overflow: hidden;
+  margin: 1.5rem 0 0.5rem;
+}
+.progress-fill { height: 100%; background: var(--tournesol); transition: width 200ms linear; }
+.progress-indeterminate .progress-fill { width: 30%; animation: slide 1.2s ease-in-out infinite alternate; }
+@keyframes slide { from { margin-left: 0; } to { margin-left: 70%; } }
+
+.error {
+  border-left: 4px solid var(--brique);
+  padding: 0.5rem 0 0.5rem 1rem;
+  margin: 1.5rem 0;
+  color: var(--brique);
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
+
+@media (max-width: 720px) {
+  .screen { margin: 0 auto; }
+}
