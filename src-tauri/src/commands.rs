@@ -1,16 +1,21 @@
 //! Commandes Tauri : fines, elles délèguent aux modules.
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::adb::device::AdbDevice;
 use crate::adb::server::AdbServer;
-use crate::catalog::{self, CategorySize};
+use crate::adb::types::RemoteEntry;
+use crate::backup::checks::{self, FsKind, Preflight};
+use crate::backup::plan::{self, Rejected};
+use crate::backup::registry;
+use crate::catalog::{self, CategoryId, CategorySize};
 use crate::error::AppError;
 use crate::setup::{self, SetupPhase};
 use crate::state::AppState;
@@ -126,4 +131,178 @@ pub async fn scan_categories(app: AppHandle, state: State<'_, AppState>, serial:
     .await
     .map_err(AppError::internal)??;
     Ok(())
+}
+
+// ── Préparation d'une sauvegarde ──────────────────────────────────────────────
+
+fn dest_error(e: std::io::Error) -> AppError {
+    AppError::new(checks::dest_error_code(&e), e.to_string())
+}
+
+fn existing_dir(dest: &str) -> Result<PathBuf, AppError> {
+    let dest = PathBuf::from(dest);
+    if dest.is_dir() { Ok(dest) } else { Err(AppError::new("dest-unavailable", "dossier introuvable")) }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DestinationInfo {
+    free: u64,
+    fs_kind: FsKind,
+    /// Dossier déjà attribué à ce téléphone dans cette destination.
+    phone_folder: Option<String>,
+    /// Faux sur un disque en lecture seule (NTFS sur Mac) ou un dossier protégé.
+    writable: bool,
+}
+
+#[tauri::command]
+pub fn destination_info(dest: String, serial: String) -> Result<DestinationInfo, AppError> {
+    let dest = existing_dir(&dest)?;
+    let free = checks::free_space(&dest).map_err(dest_error)?;
+    let reg = registry::load(&dest);
+    Ok(DestinationInfo {
+        free,
+        fs_kind: checks::fs_kind(&dest),
+        phone_folder: registry::folder_for(&reg, &serial),
+        writable: checks::check_writable(&dest).is_ok(),
+    })
+}
+
+/// Donne un nom (le dossier) au téléphone dans cette destination ; renvoie le nom retenu.
+#[tauri::command]
+pub fn set_phone_name(dest: String, serial: String, name: String) -> Result<String, AppError> {
+    let dest = existing_dir(&dest)?;
+    let mut reg = registry::load(&dest);
+    let folder = registry::assign(&mut reg, &serial, &name);
+    registry::save(&dest, &reg).map_err(dest_error)?;
+    Ok(folder)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Selection {
+    Categories { ids: Vec<CategoryId> },
+    Paths { paths: Vec<String> },
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedBackup {
+    to_copy_files: u64,
+    to_copy_bytes: u64,
+    skipped_files: u64,
+    skipped_bytes: u64,
+    rejected: Vec<Rejected>,
+    preflight: Preflight,
+    phone_folder: String,
+}
+
+fn files_for(dev: &AdbDevice, selection: Selection, sd_cards: &[String]) -> Result<Vec<RemoteEntry>, AppError> {
+    let cancel = AtomicBool::new(false);
+    Ok(match selection {
+        Selection::Categories { ids } => catalog::collect(dev, &ids, sd_cards, &cancel)?,
+        Selection::Paths { paths } => {
+            // Les données des applications restent exclues, même choisies à la main.
+            let skip = catalog::skip_prefixes(CategoryId::SdCard, sd_cards);
+            let mut seen = HashSet::new();
+            let mut out = Vec::new();
+            for path in paths {
+                catalog::walk(dev, &path, &skip, &cancel, &mut |e| {
+                    if seen.insert(e.path.clone()) {
+                        out.push(e.clone());
+                    }
+                })?;
+            }
+            out
+        }
+    })
+}
+
+/// Liste les fichiers choisis, construit le plan de copie et vérifie la destination.
+/// Le plan est gardé pour `start_backup`.
+#[tauri::command]
+pub async fn prepare_backup(
+    state: State<'_, AppState>,
+    serial: String,
+    dest: String,
+    selection: Selection,
+) -> Result<PreparedBackup, AppError> {
+    let dest = existing_dir(&dest)?;
+    let dev = connect(&state, &serial)?;
+    let sd_cards = state.sd_cards(&serial);
+    let fallback_name = state.device_info(&serial).map(|i| i.display_name).unwrap_or_default();
+    let (plan, prepared) = tauri::async_runtime::spawn_blocking(move || prepare(&dev, &serial, &dest, selection, &sd_cards, &fallback_name))
+        .await
+        .map_err(AppError::internal)??;
+    *state.plan.lock().unwrap() = Some(plan);
+    Ok(prepared)
+}
+
+fn prepare(
+    dev: &AdbDevice,
+    serial: &str,
+    dest: &Path,
+    selection: Selection,
+    sd_cards: &[String],
+    fallback_name: &str,
+) -> Result<(plan::CopyPlan, PreparedBackup), AppError> {
+    let files = files_for(dev, selection, sd_cards)?;
+    let mut reg = registry::load(dest);
+    let folder = match registry::folder_for(&reg, serial) {
+        Some(folder) => folder,
+        None => {
+            let folder = registry::assign(&mut reg, serial, fallback_name);
+            registry::save(dest, &reg).map_err(dest_error)?;
+            folder
+        }
+    };
+    let today = chrono::Local::now().date_naive();
+    let mut plan = plan::plan_copy(serial, &files, &dest.join(&folder), sd_cards, &plan::RealFs, today);
+    let kind = checks::fs_kind(dest);
+    checks::apply_fat_limit(&mut plan, &kind);
+    let available = checks::free_space(dest).map_err(dest_error)?;
+    let prepared = PreparedBackup {
+        to_copy_files: plan.jobs.len() as u64,
+        to_copy_bytes: plan.total_bytes,
+        skipped_files: plan.skipped_files,
+        skipped_bytes: plan.skipped_bytes,
+        rejected: plan.rejected.clone(),
+        preflight: checks::preflight(&plan, available, &kind),
+        phone_folder: folder,
+    };
+    Ok((plan, prepared))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Avec l'émulateur rempli (scripts/seed-emulator.sh) :
+    /// `ADB_PATH=… ADB_SERIAL=emulator-5554 [ADB_DEST=/Volumes/FATTEST] cargo test -- --ignored live_`
+    #[test]
+    #[ignore]
+    fn live_prepare_backup_plans_every_file() {
+        let adb = std::env::var("ADB_PATH").expect("ADB_PATH");
+        let serial = std::env::var("ADB_SERIAL").expect("ADB_SERIAL");
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = std::env::var("ADB_DEST").map(PathBuf::from).unwrap_or_else(|_| tmp.path().to_path_buf());
+        let server = Arc::new(AdbServer::new(adb.into()));
+        server.ensure_started().unwrap();
+        let dev = AdbDevice::connect(server, &serial).unwrap();
+        let all = Selection::Categories { ids: catalog::SCAN_ORDER.to_vec() };
+        let (plan, prepared) = prepare(&dev, &serial, &dest, all, &[], "Google Pixel").unwrap();
+        let kind = checks::fs_kind(&dest);
+        eprintln!(
+            "{kind:?} : {} à copier ({} octets), {} déjà là, rejetés {:?}, place {:?}",
+            prepared.to_copy_files, prepared.to_copy_bytes, prepared.skipped_files, prepared.rejected, prepared.preflight
+        );
+        assert_eq!(registry::folder_for(&registry::load(&dest), &serial).as_deref(), Some(prepared.phone_folder.as_str()));
+        assert!(plan.jobs.iter().all(|j| j.local.starts_with(dest.join(&prepared.phone_folder))));
+        assert!(plan.jobs.iter().all(|j| !j.remote.contains("/Android/data/") && !j.remote.contains(".trashed-")));
+        let planned = prepared.to_copy_files + prepared.skipped_files + prepared.rejected.len() as u64;
+        assert_eq!(planned, 68);
+        if kind == FsKind::Fat {
+            assert!(prepared.rejected.iter().any(|r| r.remote.ends_with("Movies/grosse-video.mp4")), "{:?}", prepared.rejected);
+        }
+    }
 }

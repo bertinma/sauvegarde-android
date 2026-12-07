@@ -3,7 +3,9 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::adb::info::DeviceInfo;
 use crate::adb::server::AdbServer;
+use crate::backup::plan::CopyPlan;
 use crate::error::AppError;
 use crate::watch::{DeviceSnapshot, Presence};
 
@@ -16,6 +18,8 @@ pub struct AppState {
     pub snapshots: Mutex<Vec<DeviceSnapshot>>,
     /// Drapeau d'annulation de l'analyse des catégories en cours.
     pub scan_cancel: Mutex<Arc<AtomicBool>>,
+    /// Plan préparé par `prepare_backup`, en attente de `start_backup`.
+    pub plan: Mutex<Option<CopyPlan>>,
 }
 
 impl AppState {
@@ -23,14 +27,11 @@ impl AppState {
         self.server.get().cloned().ok_or_else(|| AppError::new("adb-start", "suivi non démarré"))
     }
 
+    pub fn device_info(&self, serial: &str) -> Option<DeviceInfo> {
+        self.snapshots.lock().unwrap().iter().find(|s| s.serial == serial).and_then(|s| s.info.clone())
+    }
+
     pub fn sd_cards(&self, serial: &str) -> Vec<String> {
-        self.snapshots
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|s| s.serial == serial)
-            .and_then(|s| s.info.as_ref())
-            .map(|i| i.sd_cards.clone())
-            .unwrap_or_default()
+        self.device_info(serial).map(|i| i.sd_cards).unwrap_or_default()
     }
 }

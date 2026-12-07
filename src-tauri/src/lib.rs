@@ -1,4 +1,5 @@
 mod adb;
+mod backup;
 mod catalog;
 mod commands;
 mod error;
@@ -21,15 +22,18 @@ pub fn run() {
             commands::start_watch,
             commands::current_devices,
             commands::scan_categories,
+            commands::destination_info,
+            commands::set_phone_name,
+            commands::prepare_backup,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")
         .run(|app, event| {
             // Le serveur adb lancé par l'app s'arrête avec elle.
-            if let RunEvent::Exit = event {
-                if let Some(server) = app.state::<state::AppState>().server.get() {
-                    server.kill();
-                }
+            if let RunEvent::Exit = event
+                && let Some(server) = app.state::<state::AppState>().server.get()
+            {
+                server.kill();
             }
         });
 }

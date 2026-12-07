@@ -6,7 +6,10 @@ version = 4
 name = "adb-transfer"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "fs4",
  "hex",
+ "libc",
  "log",
  "serde",
  "serde_json",
@@ -18,6 +21,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "ureq",
+ "windows-sys 0.101.0",
  "zip",
 ]
 
@@ -1059,6 +1063,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "fs4"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ef21c1191fc66f6f0b6d38ce4b22d589e42980abb4e27bb6c94e4ff4076d5a"
+dependencies = [
+ "rustix",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

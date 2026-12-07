@@ -89,7 +89,7 @@ pub fn scan_categories(
             walk(dev, &root, &skip, cancel, &mut |e| {
                 size.files += 1;
                 size.bytes += e.size;
-                if size.files % 500 == 0 {
+                if size.files.is_multiple_of(500) {
                     on(size.clone());
                 }
             })?;

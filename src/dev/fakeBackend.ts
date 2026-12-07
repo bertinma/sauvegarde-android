@@ -1,0 +1,111 @@
+// Faux backend pour regarder l'interface dans un navigateur (développement seulement).
+// Chargé par main.tsx quand la page n'est pas ouverte dans Tauri : `npm run dev`, puis
+// http://localhost:1420/?telephone=pret|aucun|refuse
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { emit } from "@tauri-apps/api/event";
+import type { CategoryId, DeviceSnapshot, PreparedBackup } from "../api";
+
+const GB = 1024 ** 3;
+const SERIAL = "FP4-DEMO";
+const FOLDERS = ["/Users/marie/Sauvegardes", "/Volumes/CLE_USB_FAT32", "/Volumes/Disque Windows NTFS"];
+
+const SIZES: [CategoryId, number, number][] = [
+  ["photos", 8214, 38.2 * GB],
+  ["whatsapp", 2390, 4.1 * GB],
+  ["documents", 112, 0.3 * GB],
+  ["downloads", 64, 1.2 * GB],
+  ["music", 0, 0],
+  ["sd-card", 950, 12 * GB],
+  ["other", 433, 2.6 * GB],
+];
+
+function device(): DeviceSnapshot[] {
+  const mode = new URLSearchParams(location.search).get("telephone") ?? "pret";
+  if (mode === "aucun") return [];
+  if (mode === "refuse") return [{ serial: SERIAL, state: "unauthorized", info: null }];
+  return [
+    {
+      serial: SERIAL,
+      state: "device",
+      info: {
+        serial: SERIAL,
+        manufacturer: "Fairphone",
+        model: "FP4",
+        androidVersion: "13",
+        displayName: "Fairphone FP4",
+        storageTotal: 256 * GB,
+        storageFree: 141 * GB,
+        sdCards: ["1A2B-3C4D"],
+      },
+    },
+  ];
+}
+
+export function installFakeBackend() {
+  const names = new Map<string, string>();
+  let picks = 0;
+  const later = <T>(ms: number, value: T) => new Promise<T>((r) => setTimeout(() => r(value), ms));
+
+  mockIPC(
+    (cmd, args) => {
+      const a = (args ?? {}) as Record<string, unknown>;
+      switch (cmd) {
+        case "setup_status":
+          return { installed: true };
+        case "platform":
+          return "macos";
+        case "start_watch":
+          return null;
+        case "current_devices":
+          return device();
+        case "scan_categories":
+          SIZES.forEach(([id, files, bytes], i) => {
+            setTimeout(() => void emit("scan-progress", { serial: SERIAL, id, files, bytes: Math.round(bytes), done: true }), 400 * (i + 1));
+          });
+          return null;
+        case "plugin:dialog|open":
+          return FOLDERS[picks++ % FOLDERS.length];
+        case "destination_info": {
+          const dest = String(a.dest);
+          return {
+            free: dest.includes("FAT") ? 28 * GB : 812 * GB,
+            fsKind: dest.includes("FAT") ? "fat" : dest.includes("NTFS") ? "ntfs" : "apfs",
+            phoneFolder: names.get(dest) ?? null,
+            writable: !dest.includes("NTFS"),
+          };
+        }
+        case "set_phone_name":
+          names.set(String(a.dest), String(a.name));
+          return String(a.name);
+        case "prepare_backup": {
+          const dest = String(a.dest);
+          const fat = dest.includes("FAT");
+          const result: PreparedBackup = {
+            toCopyFiles: fat ? 11_160 : 12_163,
+            toCopyBytes: Math.round(fat ? 44.1 * GB : 58.4 * GB),
+            skippedFiles: 4_210,
+            skippedBytes: Math.round(17 * GB),
+            rejected: fat
+              ? [
+                  { remote: "/sdcard/Movies/grosse-video.mp4", reason: "too-big-for-fat" },
+                  { remote: "/sdcard/DCIM/Camera/VID_20250801_mariage.mp4", reason: "too-big-for-fat" },
+                ]
+              : [],
+            preflight: {
+              needed: Math.round(fat ? 44.1 * GB : 58.4 * GB),
+              available: fat ? 28 * GB : 812 * GB,
+              enoughSpace: !fat,
+              tooBigForFat: [],
+            },
+            phoneFolder: names.get(dest) ?? "Fairphone FP4",
+          };
+          return later(900, result);
+        }
+        default:
+          console.warn("faux backend : commande inconnue", cmd, args);
+          return null;
+      }
+    },
+    { shouldMockEvents: true },
+  );
+}

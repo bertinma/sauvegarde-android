@@ -70,6 +70,7 @@ a, .link {
   border: none;
   padding: 0;
   font: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
@@ -239,3 +240,61 @@ h2 { font-size: var(--t-lead); font-weight: 800; margin: 0 0 0.75rem; }
   .guide-art { order: -1; }
   .illustration { max-width: 10rem; }
 }
+
+/* ── Destination, nom du téléphone, récapitulatif ─────────────────────────── */
+
+.btn-small { padding: 0.4rem 0.9rem; font-size: var(--t-small); }
+
+.destination { margin: 1.5rem 0 0; padding-top: 1.25rem; border-top: 1px solid var(--ligne); }
+.destination-title { font-size: var(--t-body); font-weight: 800; margin-bottom: 0.6rem; }
+.destination .muted { margin-bottom: 0.6rem; }
+.destination-row { display: flex; align-items: flex-start; gap: 0.75rem; }
+.folder-icon { width: 2rem; height: auto; flex: none; margin-top: 0.15rem; }
+.destination-change { align-self: flex-start; margin-top: 0.5rem; }
+.destination-path { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.destination-name { font-weight: 700; overflow-wrap: anywhere; }
+.destination .destination-full { font-size: var(--t-small); margin: 0; overflow-wrap: anywhere; }
+.destination-status { display: flex; align-items: flex-start; gap: 0.5rem; margin: 0.75rem 0 0; }
+.destination-note { font-size: var(--t-small); margin: 0.4rem 0 0; }
+
+.mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  border-radius: 50%;
+  font-size: 0.8rem;
+  font-weight: 800;
+  flex: none;
+}
+.mark-ok { background: var(--encre); color: var(--papier); }
+.mark-warn { background: var(--tournesol); color: var(--encre); }
+.mark-bad { background: var(--brique); color: var(--papier); }
+
+.dialog {
+  border: 2px solid var(--encre);
+  border-radius: 16px;
+  background: var(--papier);
+  color: var(--encre);
+  padding: 1.75rem 2rem;
+  max-width: 30rem;
+  width: calc(100% - 2rem);
+}
+.dialog::backdrop { background: rgb(30 42 34 / 0.45); }
+.dialog h2 { font-size: 1.5rem; margin-bottom: 0.75rem; }
+
+.field { display: flex; flex-direction: column; gap: 0.4rem; margin: 1.25rem 0 0; }
+.field-label { font-weight: 700; }
+.field input {
+  font: inherit;
+  color: inherit;
+  padding: 0.65rem 0.8rem;
+  border: 2px solid var(--encre);
+  border-radius: 10px;
+  background: #fff;
+}
+.field input:focus-visible { outline: 3px solid var(--tournesol); outline-offset: 2px; }
+
+.recap-count { font-weight: 700; font-size: var(--t-lead); }
+.recap-target { display: flex; flex-direction: column; gap: 0.2rem; margin: 1.25rem 0; }
+.recap-path { font-weight: 700; overflow-wrap: anywhere; }

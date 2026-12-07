@@ -8,17 +8,23 @@ import {
   type CategoryId,
   type DeviceSnapshot,
   type Os,
+  type PreparedBackup,
+  type Selection,
 } from "./api";
 import { errorMessage } from "./errors";
 import { fr } from "./i18n/fr";
+import { DestinationPanel } from "./screens/DestinationPanel";
 import { GuideScreen } from "./screens/GuideScreen";
 import { HomeScreen, type Sizes } from "./screens/HomeScreen";
 import { NotCoveredScreen } from "./screens/NotCoveredScreen";
+import { PhoneNameDialog } from "./screens/PhoneNameDialog";
+import { RecapScreen } from "./screens/RecapScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 import { connectionView } from "./state/connection";
+import { destinationStatus, selectedEstimate, useDestination } from "./state/destination";
 
 type Phase = "loading" | "setup" | "running";
-type Screen = "home" | "not-covered";
+type Screen = "home" | "not-covered" | "recap";
 
 /** Suit les téléphones vus par adb, et depuis quand on attend sans téléphone. */
 function useDevices(enabled: boolean) {
@@ -71,6 +77,13 @@ export default function App() {
 
   const view = useMemo(() => connectionView(devices, waitingMs, os), [devices, waitingMs, os]);
   const readySerial = view.kind === "ready" ? view.device.serial : null;
+  const readyInfo = view.kind === "ready" ? view.device.info : null;
+
+  const destination = useDestination(readySerial);
+  const [askName, setAskName] = useState<Selection | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [prepError, setPrepError] = useState<string | null>(null);
+  const [prepared, setPrepared] = useState<{ result: PreparedBackup; dest: string; serial: string } | null>(null);
 
   // Tailles des catégories : une analyse par téléphone prêt.
   useEffect(() => {
@@ -82,6 +95,55 @@ export default function App() {
     return () => void unlisten.then((f) => f());
   }, [readySerial]);
 
+  async function prepare(serial: string, dest: string, selection: Selection) {
+    setPreparing(true);
+    try {
+      const result = await api.prepareBackup(serial, dest, selection);
+      setPrepared({ result, dest, serial });
+      setScreen("recap");
+    } catch (e) {
+      setPrepError(errorMessage(e));
+    } finally {
+      setPreparing(false);
+    }
+  }
+
+  /** Destination → nom du téléphone (une seule fois) → préparation → récapitulatif. */
+  async function backup(selection: Selection) {
+    if (!readySerial || preparing) return;
+    setPrepError(null);
+    let dest = destination.path ?? (await destination.choose());
+    if (!dest) return;
+    let info = await destination.refresh(dest);
+    if (!info || !info.writable) {
+      // Dossier inaccessible ou en lecture seule : en choisir un autre.
+      dest = await destination.choose();
+      if (!dest) return;
+      info = await destination.refresh(dest);
+      if (!info || !info.writable) return;
+    }
+    if (!info.phoneFolder) {
+      setAskName(selection);
+      return;
+    }
+    await prepare(readySerial, dest, selection);
+  }
+
+  async function confirmName(name: string) {
+    const selection = askName;
+    setAskName(null);
+    const dest = destination.path;
+    if (!selection || !dest || !readySerial) return;
+    try {
+      await api.setPhoneName(dest, readySerial, name);
+      void destination.refresh(dest);
+    } catch (e) {
+      setPrepError(errorMessage(e));
+      return;
+    }
+    await prepare(readySerial, dest, selection);
+  }
+
   function toggle(id: CategoryId) {
     setSelected((s) => {
       const next = new Set(s);
@@ -91,20 +153,43 @@ export default function App() {
     });
   }
 
+  const currentSizes = readySerial ? (sizes[readySerial] ?? {}) : {};
+  const destStatus = destinationStatus(
+    destination.path,
+    destination.info,
+    destination.error,
+    selectedEstimate(currentSizes, selected),
+  );
+
   let content = null;
   if (phase === "setup") content = <SetupScreen onInstalled={() => setPhase("running")} />;
   else if (phase === "running") {
     if (screen === "not-covered") content = <NotCoveredScreen onBack={() => setScreen("home")} />;
-    else if (view.kind === "ready" && view.device.info)
+    else if (readySerial && readyInfo && screen === "recap" && prepared?.serial === readySerial)
+      content = (
+        <RecapScreen prepared={prepared.result} destination={prepared.dest} onBack={() => setScreen("home")} />
+      );
+    else if (readySerial && readyInfo)
       content = (
         <HomeScreen
-          info={view.device.info}
-          sizes={sizes[view.device.serial] ?? {}}
+          info={readyInfo}
+          sizes={currentSizes}
           selected={selected}
           onToggle={toggle}
-          onBackup={() => {}}
+          onBackup={() =>
+            void backup({ kind: "categories", ids: CATEGORY_ORDER.filter((id) => selected.has(id)) })
+          }
           onBrowse={() => {}}
           onShowNotCovered={() => setScreen("not-covered")}
+          busy={preparing}
+          error={prepError}
+          destination={
+            <DestinationPanel
+              path={destination.path}
+              status={destStatus}
+              onChoose={() => void destination.choose()}
+            />
+          }
         />
       );
     else content = <GuideScreen view={view} watchError={watchError} />;
@@ -114,6 +199,13 @@ export default function App() {
     <>
       <header className="app-bar">{fr.appName}</header>
       {content}
+      {askName && readyInfo && (
+        <PhoneNameDialog
+          defaultName={readyInfo.displayName}
+          onConfirm={(name) => void confirmName(name)}
+          onCancel={() => setAskName(null)}
+        />
+      )}
     </>
   );
 }

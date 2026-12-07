@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { AppError } from "./errors";
+import type { ErrorCode } from "./i18n/fr";
 
 export type Os = "macos" | "windows" | "linux";
 
@@ -32,6 +33,21 @@ export const CATEGORY_ORDER: CategoryId[] = ["photos", "whatsapp", "documents", 
 export type CategorySize = { id: CategoryId; files: number; bytes: number; done: boolean };
 export type ScanEvent = CategorySize & { serial: string };
 
+export type FsKind = "fat" | "ex-fat" | "ntfs" | "apfs" | "hfs-plus" | { other: string };
+export type DestinationInfo = { free: number; fsKind: FsKind; phoneFolder: string | null; writable: boolean };
+export type Selection = { kind: "categories"; ids: CategoryId[] } | { kind: "paths"; paths: string[] };
+export type Rejected = { remote: string; reason: ErrorCode };
+export type Preflight = { needed: number; available: number; enoughSpace: boolean; tooBigForFat: string[] };
+export type PreparedBackup = {
+  toCopyFiles: number;
+  toCopyBytes: number;
+  skippedFiles: number;
+  skippedBytes: number;
+  rejected: Rejected[];
+  preflight: Preflight;
+  phoneFolder: string;
+};
+
 export const api = {
   setupStatus: () => invoke<{ installed: boolean }>("setup_status"),
   installTools: (acceptTerms: boolean) => invoke<void>("install_tools", { acceptTerms }),
@@ -39,6 +55,11 @@ export const api = {
   startWatch: () => invoke<void>("start_watch"),
   currentDevices: () => invoke<DeviceSnapshot[]>("current_devices"),
   scanCategories: (serial: string) => invoke<void>("scan_categories", { serial }),
+  destinationInfo: (dest: string, serial: string) => invoke<DestinationInfo>("destination_info", { dest, serial }),
+  setPhoneName: (dest: string, serial: string, name: string) =>
+    invoke<string>("set_phone_name", { dest, serial, name }),
+  prepareBackup: (serial: string, dest: string, selection: Selection) =>
+    invoke<PreparedBackup>("prepare_backup", { serial, dest, selection }),
 };
 
 const on =

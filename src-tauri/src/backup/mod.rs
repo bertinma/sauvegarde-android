@@ -1,0 +1,7 @@
+//! Préparation d'une sauvegarde : noms locaux, registre des téléphones,
+//! plan de copie et contrôles avant copie.
+
+pub mod checks;
+pub mod names;
+pub mod plan;
+pub mod registry;

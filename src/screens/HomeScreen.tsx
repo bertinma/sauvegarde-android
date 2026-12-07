@@ -15,6 +15,9 @@ type Props = {
   onBackup: () => void;
   onBrowse: () => void;
   onShowNotCovered: () => void;
+  /** Préparation de la sauvegarde en cours. */
+  busy?: boolean;
+  error?: string | null;
   destination?: React.ReactNode;
 };
 
@@ -24,7 +27,18 @@ function sizeText(size: CategorySize | undefined): string {
   return t.size(count(size.files), formatBytes(size.bytes));
 }
 
-export function HomeScreen({ info, sizes, selected, onToggle, onBackup, onBrowse, onShowNotCovered, destination }: Props) {
+export function HomeScreen({
+  info,
+  sizes,
+  selected,
+  onToggle,
+  onBackup,
+  onBrowse,
+  onShowNotCovered,
+  busy = false,
+  error = null,
+  destination,
+}: Props) {
   const categories = CATEGORY_ORDER.filter((id) => id !== "sd-card" || info.sdCards.length > 0);
   const used = Math.max(0, info.storageTotal - info.storageFree);
   const allSelected = categories.every((id) => selected.has(id));
@@ -46,13 +60,26 @@ export function HomeScreen({ info, sizes, selected, onToggle, onBackup, onBrowse
           )}
           {destination}
           <div className="actions actions-stack">
-            <button type="button" className="btn btn-primary" disabled={nothingSelected} onClick={onBackup}>
-              {allSelected ? t.backupAll : t.backupSelected}
+            <button type="button" className="btn btn-primary" disabled={nothingSelected || busy} onClick={onBackup}>
+              {busy ? (
+                <span className="status">
+                  <span className="spinner" aria-hidden="true" /> {fr.destination.preparing}
+                </span>
+              ) : allSelected ? (
+                t.backupAll
+              ) : (
+                t.backupSelected
+              )}
             </button>
-            <button type="button" className="btn" onClick={onBrowse}>
+            <button type="button" className="btn" disabled={busy} onClick={onBrowse}>
               {t.browse}
             </button>
           </div>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
           <p>
             <button type="button" className="link" onClick={onShowNotCovered}>
               {t.notCoveredLink}

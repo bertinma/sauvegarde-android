@@ -1,5 +1,7 @@
 // Tous les textes de l'application. Une traduction = une copie de ce fichier.
 
+const files = (n: number) => `${n.toLocaleString("fr-FR")} fichier${n > 1 ? "s" : ""}`;
+
 export const fr = {
   appName: "Sauvegarde Android",
 
@@ -106,6 +108,49 @@ export const fr = {
     notCoveredLink: "Ce que l'application ne copie pas (contacts, SMS…)",
   },
 
+  destination: {
+    title: "Où sauvegarder",
+    none: "Choisis un dossier sur cet ordinateur ou sur un disque externe.",
+    choose: "Choisir un dossier",
+    change: "Changer",
+    dialogTitle: "Où ranger la sauvegarde ?",
+    loading: "Lecture du disque…",
+    free: (free: string) => `${free} libres`,
+    maybeShort: (free: string, estimate: string) =>
+      `Peut-être pas assez de place : ${free} libres pour environ ${estimate} à sauvegarder.`,
+    readOnly:
+      "Impossible d'écrire dans ce dossier. Sur Mac, les disques formatés pour Windows (NTFS) sont " +
+      "en lecture seule : choisis un autre disque ou un autre dossier.",
+    fat: "Disque au format FAT32 : les fichiers de plus de 4 Go ne pourront pas y être copiés.",
+    preparing: "Préparation…",
+  },
+
+  phoneName: {
+    title: "C'est le téléphone de qui ?",
+    text:
+      "La sauvegarde sera rangée dans un dossier à ce nom. On ne te le demandera plus pour ce téléphone.",
+    label: "Nom du dossier",
+    placeholder: "Par exemple : Téléphone de Mamie",
+    cancel: "Annuler",
+    confirm: "Valider",
+  },
+
+  recap: {
+    title: "Prêt à sauvegarder",
+    toCopy: (n: number, bytes: string) => `${files(n)} à copier (${bytes})`,
+    alreadyThere: (n: number) =>
+      `${files(n)} déjà dans la sauvegarde : ${n > 1 ? "ils ne seront pas recopiés" : "il ne sera pas recopié"}.`,
+    into: "Dans le dossier",
+    nothingToDo: "Tout est déjà sauvegardé : il n'y a rien de nouveau à copier.",
+    notEnough: (needed: string, free: string) =>
+      `Pas assez de place sur le disque : il faut ${needed}, il reste ${free}. ` +
+      "Libère de la place ou choisis un autre disque.",
+    fatTitle: (n: number) =>
+      `Ce disque est au format FAT32 : ${n > 1 ? "ces fichiers de plus de 4 Go ne seront pas copiés" : "ce fichier de plus de 4 Go ne sera pas copié"}.`,
+    start: "Lancer la copie",
+    back: "Retour",
+  },
+
   browse: {
     title: "Parcourir le téléphone",
   },
@@ -169,6 +214,8 @@ export const fr = {
     "read-failed": "Ce fichier n'a pas pu être lu sur le téléphone.",
     "dest-unavailable":
       "Le dossier de destination n'est plus accessible. Vérifie que le disque est bien branché.",
+    "dest-readonly":
+      "Impossible d'écrire sur ce disque. Sur Mac, les disques formatés pour Windows (NTFS) sont en lecture seule.",
     "dest-full": "Le disque de destination est plein. Libère de la place ou choisis un autre disque.",
     "too-big-for-fat":
       "Ce fichier fait plus de 4 Go : ce disque (format FAT32) ne peut pas le recevoir.",

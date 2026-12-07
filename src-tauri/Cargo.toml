@@ -29,6 +29,8 @@ hex = "0.4.3"
 tauri-plugin-dialog = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 log = "0.4.35"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+fs4 = "1.1.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -41,3 +43,9 @@ strip = true
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }
