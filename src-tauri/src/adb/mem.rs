@@ -4,14 +4,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::sync::Mutex;
 
+use super::AdbError;
 use super::device::{Device, PropKey, ReadOnlyCmd};
 use super::types::{EntryKind, RemoteEntry, RemoteStat};
-use super::AdbError;
 
 enum Node {
     Dir,
     /// `content` vaut `None` pour un gros fichier simulé (liste et stat seulement).
-    File { content: Option<Vec<u8>>, size: u64, mtime: i64 },
+    File {
+        content: Option<Vec<u8>>,
+        size: u64,
+        mtime: i64,
+    },
 }
 
 pub struct MemDevice {
@@ -134,7 +138,7 @@ impl Device for MemDevice {
         let content = match self.nodes.get(&path) {
             Some(Node::File { content: Some(c), .. }) => c,
             Some(Node::File { content: None, .. }) => {
-                return Err(AdbError::Protocol("fichier simulé sans contenu".into()))
+                return Err(AdbError::Protocol("fichier simulé sans contenu".into()));
             }
             _ => return Err(AdbError::Fail("No such file or directory".into())),
         };

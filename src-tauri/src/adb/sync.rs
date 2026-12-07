@@ -5,10 +5,10 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
+use super::AdbError;
 use super::server::AdbServer;
 use super::types::{EntryKind, RemoteEntry, RemoteStat};
 use super::wire::{encode_request, read_status};
-use super::AdbError;
 
 /// Taille maximale d'un bloc DATA.
 const MAX_DATA: usize = 64 * 1024;
@@ -78,19 +78,12 @@ impl<S: Read + Write> SyncClient<S> {
     fn read_stat2(&mut self) -> Result<Stat2, AdbError> {
         let b = self.read_bytes::<STAT2_LEN>()?;
         // error u32 | dev u64 | ino u64 | mode u32 | nlink u32 | uid u32 | gid u32 | size u64 | atime i64 | mtime i64 | ctime i64
-        Ok(Stat2 {
-            error: u32_at(&b, 0),
-            mode: u32_at(&b, 20),
-            size: u64_at(&b, 36),
-            mtime: u64_at(&b, 52) as i64,
-        })
+        Ok(Stat2 { error: u32_at(&b, 0), mode: u32_at(&b, 20), size: u64_at(&b, 36), mtime: u64_at(&b, 52) as i64 })
     }
 
     /// `FAIL` déjà lu : lit la longueur et le message.
     fn read_fail(&mut self) -> AdbError {
-        let msg = self
-            .read_u32()
-            .and_then(|len| self.read_vec(len.min(64 * 1024) as usize));
+        let msg = self.read_u32().and_then(|len| self.read_vec(len.min(64 * 1024) as usize));
         match msg {
             Ok(m) => AdbError::Fail(String::from_utf8_lossy(&m).into_owned()),
             Err(e) => e,
@@ -110,11 +103,9 @@ impl<S: Read + Write> SyncClient<S> {
             }
             let st = self.read_stat2()?;
             match st.error {
-                0 if st.mode != 0 => Ok(Some(RemoteStat {
-                    kind: EntryKind::from_mode(st.mode),
-                    size: st.size,
-                    mtime: st.mtime,
-                })),
+                0 if st.mode != 0 => {
+                    Ok(Some(RemoteStat { kind: EntryKind::from_mode(st.mode), size: st.size, mtime: st.mtime }))
+                }
                 0 | ENOENT => Ok(None),
                 e => Err(AdbError::Protocol(format!("stat {path}: erreur {e}"))),
             }
@@ -164,23 +155,12 @@ impl<S: Read + Write> SyncClient<S> {
             if name == "." || name == ".." {
                 continue;
             }
-            out.push(RemoteEntry {
-                path: join(dir, &name),
-                name,
-                kind: EntryKind::from_mode(mode),
-                size,
-                mtime,
-            });
+            out.push(RemoteEntry { path: join(dir, &name), name, kind: EntryKind::from_mode(mode), size, mtime });
         }
     }
 
     /// Copie le fichier `path` dans `sink` ; `on_bytes` reçoit la taille de chaque bloc.
-    pub fn recv(
-        &mut self,
-        path: &str,
-        sink: &mut dyn Write,
-        on_bytes: &mut dyn FnMut(u64),
-    ) -> Result<u64, AdbError> {
+    pub fn recv(&mut self, path: &str, sink: &mut dyn Write, on_bytes: &mut dyn FnMut(u64)) -> Result<u64, AdbError> {
         self.send_request(b"RECV", path)?;
         let mut total = 0u64;
         let mut buf = vec![0u8; MAX_DATA];
@@ -226,8 +206,8 @@ pub fn open_sync(server: &AdbServer, serial: &str, v2: bool) -> Result<SyncClien
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adb::types::{EntryKind, RemoteStat};
     use crate::adb::AdbError;
+    use crate::adb::types::{EntryKind, RemoteStat};
     use std::io::{Cursor, Read, Write};
 
     struct FakeStream {
@@ -307,10 +287,7 @@ mod tests {
     fn stat_v2_reports_64bit_size() {
         let mut c = SyncClient::new(FakeStream::new(sta2(0, FILE, 4_718_592_000, 1_700_000_000)), true);
         let st = c.stat("/sdcard/x.mp4").unwrap();
-        assert_eq!(
-            st,
-            Some(RemoteStat { kind: EntryKind::File, size: 4_718_592_000, mtime: 1_700_000_000 })
-        );
+        assert_eq!(st, Some(RemoteStat { kind: EntryKind::File, size: 4_718_592_000, mtime: 1_700_000_000 }));
         let mut expected = b"STA2".to_vec();
         expected.extend(13u32.to_le_bytes());
         expected.extend(b"/sdcard/x.mp4");

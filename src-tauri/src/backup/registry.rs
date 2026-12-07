@@ -55,7 +55,8 @@ pub fn assign(reg: &mut PhoneRegistry, serial: &str, wanted: &str) -> String {
     let mut n = 2;
     while taken(&folder) {
         let suffix = format!(" ({n})");
-        folder = format!("{}{suffix}", truncate_keep_ext(&base, MAX_NAME_BYTES - suffix.len()).trim_end_matches([' ', '.']));
+        folder =
+            format!("{}{suffix}", truncate_keep_ext(&base, MAX_NAME_BYTES - suffix.len()).trim_end_matches([' ', '.']));
         n += 1;
     }
     reg.phones.insert(serial.to_string(), folder.clone());

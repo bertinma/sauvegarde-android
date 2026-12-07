@@ -231,9 +231,11 @@ pub async fn prepare_backup(
     let dev = connect(&state, &serial)?;
     let sd_cards = state.sd_cards(&serial);
     let fallback_name = state.device_info(&serial).map(|i| i.display_name).unwrap_or_default();
-    let (plan, prepared) = tauri::async_runtime::spawn_blocking(move || prepare(&dev, &serial, &dest, selection, &sd_cards, &fallback_name))
-        .await
-        .map_err(AppError::internal)??;
+    let (plan, prepared) = tauri::async_runtime::spawn_blocking(move || {
+        prepare(&dev, &serial, &dest, selection, &sd_cards, &fallback_name)
+    })
+    .await
+    .map_err(AppError::internal)??;
     *state.plan.lock().unwrap() = Some(plan);
     Ok(prepared)
 }
@@ -294,15 +296,26 @@ mod tests {
         let kind = checks::fs_kind(&dest);
         eprintln!(
             "{kind:?} : {} à copier ({} octets), {} déjà là, rejetés {:?}, place {:?}",
-            prepared.to_copy_files, prepared.to_copy_bytes, prepared.skipped_files, prepared.rejected, prepared.preflight
+            prepared.to_copy_files,
+            prepared.to_copy_bytes,
+            prepared.skipped_files,
+            prepared.rejected,
+            prepared.preflight
         );
-        assert_eq!(registry::folder_for(&registry::load(&dest), &serial).as_deref(), Some(prepared.phone_folder.as_str()));
+        assert_eq!(
+            registry::folder_for(&registry::load(&dest), &serial).as_deref(),
+            Some(prepared.phone_folder.as_str())
+        );
         assert!(plan.jobs.iter().all(|j| j.local.starts_with(dest.join(&prepared.phone_folder))));
         assert!(plan.jobs.iter().all(|j| !j.remote.contains("/Android/data/") && !j.remote.contains(".trashed-")));
         let planned = prepared.to_copy_files + prepared.skipped_files + prepared.rejected.len() as u64;
         assert_eq!(planned, 68);
         if kind == FsKind::Fat {
-            assert!(prepared.rejected.iter().any(|r| r.remote.ends_with("Movies/grosse-video.mp4")), "{:?}", prepared.rejected);
+            assert!(
+                prepared.rejected.iter().any(|r| r.remote.ends_with("Movies/grosse-video.mp4")),
+                "{:?}",
+                prepared.rejected
+            );
         }
     }
 }

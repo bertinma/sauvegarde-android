@@ -120,9 +120,8 @@ pub fn plan_copy(
             }
             Some(_) => {
                 let siblings = fs.list_names(&dir_abs);
-                let same_version = siblings
-                    .iter()
-                    .any(|s| is_version_of(s, &name) && fs.file_size(&dir_abs.join(s)) == Some(f.size));
+                let same_version =
+                    siblings.iter().any(|s| is_version_of(s, &name) && fs.file_size(&dir_abs.join(s)) == Some(f.size));
                 if same_version {
                     plan.skipped_files += 1;
                     plan.skipped_bytes += f.size;

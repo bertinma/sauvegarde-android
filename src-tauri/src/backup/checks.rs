@@ -115,7 +115,8 @@ pub fn apply_fat_limit(plan: &mut CopyPlan, kind: &FsKind) {
     if *kind != FsKind::Fat {
         return;
     }
-    let (keep, too_big): (Vec<_>, Vec<_>) = std::mem::take(&mut plan.jobs).into_iter().partition(|j| j.size <= FAT_MAX_FILE);
+    let (keep, too_big): (Vec<_>, Vec<_>) =
+        std::mem::take(&mut plan.jobs).into_iter().partition(|j| j.size <= FAT_MAX_FILE);
     plan.jobs = keep;
     plan.rejected.extend(too_big.into_iter().map(|j| Rejected { remote: j.remote, reason: "too-big-for-fat" }));
     plan.total_bytes = plan.jobs.iter().map(|j| j.size).sum();
@@ -151,7 +152,12 @@ mod tests {
     fn plan_with(sizes: &[(&str, u64)]) -> CopyPlan {
         let jobs: Vec<CopyJob> = sizes
             .iter()
-            .map(|(r, s)| CopyJob { remote: r.to_string(), local: PathBuf::from("/x").join(&r[1..]), size: *s, mtime: 0 })
+            .map(|(r, s)| CopyJob {
+                remote: r.to_string(),
+                local: PathBuf::from("/x").join(&r[1..]),
+                size: *s,
+                mtime: 0,
+            })
             .collect();
         CopyPlan {
             serial: "S".into(),

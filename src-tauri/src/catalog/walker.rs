@@ -5,10 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 
-use super::categories::{is_excluded_name, roots, skip_prefixes, CategoryId, SCAN_ORDER};
+use super::categories::{CategoryId, SCAN_ORDER, is_excluded_name, roots, skip_prefixes};
+use crate::adb::AdbError;
 use crate::adb::device::Device;
 use crate::adb::types::{EntryKind, RemoteEntry};
-use crate::adb::AdbError;
 
 fn is_skipped(path: &str, skip: &[String]) -> bool {
     skip.iter().any(|p| path == p || (path.starts_with(p.as_str()) && path[p.len()..].starts_with('/')))
@@ -128,10 +128,10 @@ pub fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::adb::AdbError;
     use crate::adb::device::{Device, ReadOnlyCmd};
     use crate::adb::mem::MemDevice;
     use crate::adb::types::{RemoteEntry, RemoteStat};
-    use crate::adb::AdbError;
     use crate::catalog::categories::CategoryId;
     use std::sync::atomic::AtomicBool;
 
@@ -152,18 +152,14 @@ mod tests {
         let got = collect(&dev, &[CategoryId::Other], &[], &AtomicBool::new(false)).unwrap();
         assert_eq!(
             paths(got),
-            [
-                "/sdcard/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db.crypt14",
-                "/sdcard/MonAppli/notes.txt"
-            ]
+            ["/sdcard/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db.crypt14", "/sdcard/MonAppli/notes.txt"]
         );
     }
 
     #[test]
     fn walker_skips_unreadable_dirs() {
-        let dev = MemDevice::new("S")
-            .with_unreadable_dir("/sdcard/Secret")
-            .with_file("/sdcard/Documents/a.pdf", b"pdf", 1);
+        let dev =
+            MemDevice::new("S").with_unreadable_dir("/sdcard/Secret").with_file("/sdcard/Documents/a.pdf", b"pdf", 1);
         let mut seen = Vec::new();
         walk(&dev, "/sdcard", &[], &AtomicBool::new(false), &mut |e| seen.push(e.path.clone())).unwrap();
         assert_eq!(seen, ["/sdcard/Documents/a.pdf"]);
@@ -171,9 +167,8 @@ mod tests {
 
     #[test]
     fn walker_prefix_does_not_match_sibling() {
-        let dev = MemDevice::new("S")
-            .with_file("/sdcard/Download/a", b"a", 1)
-            .with_file("/sdcard/Downloads2/x", b"x", 1);
+        let dev =
+            MemDevice::new("S").with_file("/sdcard/Download/a", b"a", 1).with_file("/sdcard/Downloads2/x", b"x", 1);
         let mut seen = Vec::new();
         walk(&dev, "/sdcard", &["/sdcard/Download".into()], &AtomicBool::new(false), &mut |e| {
             seen.push(e.path.clone())
@@ -203,14 +198,19 @@ mod tests {
 
     #[test]
     fn scan_reports_sizes_per_category() {
-        let dev = MemDevice::new("S")
-            .with_file("/sdcard/DCIM/a.jpg", b"abc", 1)
-            .with_file("/sdcard/Pictures/b.png", b"abcde", 1);
+        let dev = MemDevice::new("S").with_file("/sdcard/DCIM/a.jpg", b"abc", 1).with_file(
+            "/sdcard/Pictures/b.png",
+            b"abcde",
+            1,
+        );
         let mut updates = Vec::new();
         scan_categories(&dev, &[], &AtomicBool::new(false), &mut |s| updates.push(s)).unwrap();
         let last = |id: CategoryId| updates.iter().rev().find(|u| u.id == id).cloned().unwrap();
         assert_eq!(last(CategoryId::Photos), CategorySize { id: CategoryId::Photos, files: 2, bytes: 8, done: true });
-        assert_eq!(last(CategoryId::Whatsapp), CategorySize { id: CategoryId::Whatsapp, files: 0, bytes: 0, done: true });
+        assert_eq!(
+            last(CategoryId::Whatsapp),
+            CategorySize { id: CategoryId::Whatsapp, files: 0, bytes: 0, done: true }
+        );
         assert!(!updates.iter().any(|u| u.id == CategoryId::SdCard));
         let order: Vec<CategoryId> = updates.iter().filter(|u| u.done).map(|u| u.id).collect();
         assert_eq!(
@@ -284,9 +284,7 @@ mod tests {
         }
         let scanned: u64 = last.values().map(|s| s.files).sum();
         // Référence : find côté téléphone, sans les données d'applis ni les exclusions.
-        let out = server
-            .shell_raw(&serial, "find /sdcard/ -type f")
-            .unwrap();
+        let out = server.shell_raw(&serial, "find /sdcard/ -type f").unwrap();
         let expected = out
             .lines()
             .map(|l| l.trim_end_matches('\r'))

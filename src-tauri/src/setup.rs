@@ -80,8 +80,7 @@ pub fn extract_tools(zip: &[u8], files: &[&str], data_dir: &Path) -> Result<(), 
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
-                    .map_err(|e| err(&e))?;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).map_err(|e| err(&e))?;
             }
         }
         if dest.exists() {
@@ -140,10 +139,7 @@ fn http_fetch(url: &str, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<V
     let network = |e: &dyn std::fmt::Display| AppError::new("network", e.to_string());
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::NativeTls)
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
+            TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build(),
         )
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_global(Some(Duration::from_secs(15 * 60)))

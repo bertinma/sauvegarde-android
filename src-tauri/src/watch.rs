@@ -14,7 +14,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::adb::device::AdbDevice;
-use crate::adb::info::{read_device_info, DeviceInfo};
+use crate::adb::info::{DeviceInfo, read_device_info};
 use crate::adb::server::AdbServer;
 use crate::adb::types::{DeviceEntry, DeviceState};
 use crate::error::AppError;
@@ -157,8 +157,8 @@ fn publish_loop(app: AppHandle, server: Arc<AdbServer>, presence: Arc<Presence>)
 mod tests {
     use super::*;
     use crate::adb::types::{DeviceEntry, DeviceState};
-    use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
+    use std::sync::atomic::AtomicBool;
     use std::time::Duration;
 
     fn entry(serial: &str, state: DeviceState) -> DeviceEntry {

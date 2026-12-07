@@ -2,8 +2,8 @@
 
 use serde::Serialize;
 
-use super::device::{Device, PropKey, ReadOnlyCmd};
 use super::AdbError;
+use super::device::{Device, PropKey, ReadOnlyCmd};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,9 +19,7 @@ pub struct DeviceInfo {
 }
 
 pub fn read_device_info(dev: &dyn Device) -> Result<DeviceInfo, AdbError> {
-    let prop = |key| -> Result<String, AdbError> {
-        Ok(dev.shell(ReadOnlyCmd::GetProp(key))?.trim().to_string())
-    };
+    let prop = |key| -> Result<String, AdbError> { Ok(dev.shell(ReadOnlyCmd::GetProp(key))?.trim().to_string()) };
     let manufacturer = prop(PropKey::Manufacturer)?;
     let model = prop(PropKey::Model)?;
     let android_version = prop(PropKey::AndroidVersion)?;
@@ -98,7 +96,9 @@ mod tests {
     #[test]
     fn parse_df_k_reads_total_and_available() {
         assert_eq!(
-            parse_df_k("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/fuse 115360768 60000000 55360768 53% /storage/emulated\n"),
+            parse_df_k(
+                "Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/fuse 115360768 60000000 55360768 53% /storage/emulated\n"
+            ),
             Some((115360768 * 1024, 55360768 * 1024))
         );
         assert_eq!(parse_df_k(""), None);
@@ -118,9 +118,11 @@ mod tests {
 
     #[test]
     fn read_device_info_from_mem_device() {
-        let dev = MemDevice::new("SER1")
-            .with_props("Fairphone", "FP4", "13")
-            .with_file("/storage/1A2B-3C4D/DCIM/a.jpg", b"x", 1);
+        let dev = MemDevice::new("SER1").with_props("Fairphone", "FP4", "13").with_file(
+            "/storage/1A2B-3C4D/DCIM/a.jpg",
+            b"x",
+            1,
+        );
         let info = read_device_info(&dev).unwrap();
         assert_eq!(info.serial, "SER1");
         assert_eq!(info.display_name, "Fairphone FP4");

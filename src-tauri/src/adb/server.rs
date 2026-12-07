@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use super::AdbError;
 use super::types::DeviceEntry;
 use super::wire::{encode_request, parse_device_list, read_hex_string, read_status};
-use super::AdbError;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Au-delà, une lecture bloquée est traitée comme une déconnexion.
@@ -77,10 +77,7 @@ impl AdbServer {
 
     /// Appelle `on_change` à chaque changement de la liste ; `false` arrête le suivi.
     /// Renvoie `Err(Io)` quand le serveur ferme la connexion.
-    pub fn track_devices(
-        &self,
-        on_change: &mut dyn FnMut(Vec<DeviceEntry>) -> bool,
-    ) -> Result<(), AdbError> {
+    pub fn track_devices(&self, on_change: &mut dyn FnMut(Vec<DeviceEntry>) -> bool) -> Result<(), AdbError> {
         let mut stream = self.request("host:track-devices")?;
         stream.set_read_timeout(None)?;
         loop {
@@ -121,8 +118,8 @@ impl AdbServer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adb::types::DeviceState;
     use crate::adb::AdbError;
+    use crate::adb::types::DeviceState;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread;
@@ -149,10 +146,7 @@ mod tests {
 
     #[test]
     fn devices_sends_host_devices_and_parses() {
-        let (addr, h) = fake_server(vec![(
-            b"000chost:devices",
-            b"OKAY0015emulator-5554\tdevice\n".to_vec(),
-        )]);
+        let (addr, h) = fake_server(vec![(b"000chost:devices", b"OKAY0015emulator-5554\tdevice\n".to_vec())]);
         let list = server(addr).devices().unwrap();
         h.join().unwrap();
         assert_eq!(list.len(), 1);
@@ -162,10 +156,7 @@ mod tests {
 
     #[test]
     fn transport_fail_is_error() {
-        let (addr, h) = fake_server(vec![(
-            b"0013host:transport:ABCD",
-            b"FAIL0009not found".to_vec(),
-        )]);
+        let (addr, h) = fake_server(vec![(b"0013host:transport:ABCD", b"FAIL0009not found".to_vec())]);
         let err = server(addr).transport("ABCD").unwrap_err();
         h.join().unwrap();
         assert!(matches!(&err, AdbError::Fail(m) if m == "not found"));
@@ -174,10 +165,7 @@ mod tests {
 
     #[test]
     fn track_devices_delivers_each_update() {
-        let (addr, h) = fake_server(vec![(
-            b"0012host:track-devices",
-            b"OKAY0015emulator-5554\tdevice\n0000".to_vec(),
-        )]);
+        let (addr, h) = fake_server(vec![(b"0012host:track-devices", b"OKAY0015emulator-5554\tdevice\n0000".to_vec())]);
         let mut updates: Vec<Vec<DeviceEntry>> = Vec::new();
         let res = server(addr).track_devices(&mut |l| {
             updates.push(l);

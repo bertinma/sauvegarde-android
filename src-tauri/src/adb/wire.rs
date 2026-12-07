@@ -2,8 +2,8 @@
 
 use std::io::{self, Read};
 
-use super::types::{DeviceEntry, DeviceState};
 use super::AdbError;
+use super::types::{DeviceEntry, DeviceState};
 
 /// Requête au serveur : longueur en hexadécimal minuscule sur 4 caractères, puis le service.
 pub fn encode_request(service: &str) -> Vec<u8> {
@@ -19,10 +19,7 @@ pub fn read_status<R: Read>(r: &mut R) -> Result<(), AdbError> {
     match &status {
         b"OKAY" => Ok(()),
         b"FAIL" => Err(AdbError::Fail(read_hex_string(r)?)),
-        other => Err(AdbError::Protocol(format!(
-            "statut inattendu {:?}",
-            String::from_utf8_lossy(other)
-        ))),
+        other => Err(AdbError::Protocol(format!("statut inattendu {:?}", String::from_utf8_lossy(other)))),
     }
 }
 
@@ -67,8 +64,8 @@ fn parse_state(s: &str) -> DeviceState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adb::types::DeviceState;
     use crate::adb::AdbError;
+    use crate::adb::types::DeviceState;
 
     #[test]
     fn encode_request_prefixes_hex_length() {
@@ -95,12 +92,7 @@ mod tests {
         );
         assert_eq!(
             l.iter().map(|d| &d.state).collect::<Vec<_>>(),
-            [
-                &DeviceState::Device,
-                &DeviceState::Unauthorized,
-                &DeviceState::NoPermissions,
-                &DeviceState::Offline
-            ]
+            [&DeviceState::Device, &DeviceState::Unauthorized, &DeviceState::NoPermissions, &DeviceState::Offline]
         );
         assert_eq!(l[0].serial, "emulator-5554");
         assert!(parse_device_list("").is_empty());

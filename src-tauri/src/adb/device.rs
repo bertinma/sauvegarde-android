@@ -4,10 +4,10 @@
 use std::io::Write;
 use std::sync::Arc;
 
+use super::AdbError;
 use super::server::AdbServer;
 use super::sync::open_sync;
 use super::types::{RemoteEntry, RemoteStat};
-use super::AdbError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PropKey {
@@ -106,14 +106,8 @@ mod tests {
     #[test]
     fn read_only_commands_are_fixed() {
         assert_eq!(ReadOnlyCmd::GetProp(PropKey::Model).command_line(), "getprop ro.product.model");
-        assert_eq!(
-            ReadOnlyCmd::GetProp(PropKey::Manufacturer).command_line(),
-            "getprop ro.product.manufacturer"
-        );
-        assert_eq!(
-            ReadOnlyCmd::GetProp(PropKey::AndroidVersion).command_line(),
-            "getprop ro.build.version.release"
-        );
+        assert_eq!(ReadOnlyCmd::GetProp(PropKey::Manufacturer).command_line(), "getprop ro.product.manufacturer");
+        assert_eq!(ReadOnlyCmd::GetProp(PropKey::AndroidVersion).command_line(), "getprop ro.build.version.release");
         assert_eq!(ReadOnlyCmd::DfSdcard.command_line(), "df -k /sdcard");
         assert_eq!(ReadOnlyCmd::LsStorage.command_line(), "ls /storage");
     }
