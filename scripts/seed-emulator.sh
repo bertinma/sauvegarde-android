@@ -370,10 +370,10 @@ trap cleanup EXIT
 dev shell rm -rf "$REMOTE"
 OUT=$(dev push "$STAGE/payload" "$REMOTE" 2>&1) || die "envoi des fichiers impossible : $OUT"
 if [ "$CLEAN" = 1 ]; then
-  log "Suppression des fichiers de test sur $SERIAL…"
+  log "Suppression des fichiers de test sur ${SERIAL}…"
   dev shell sh "$REMOTE/clean.sh"
 else
-  log "Écriture de $EXPECTED fichiers de test sur $SERIAL…"
+  log "Écriture de $EXPECTED fichiers de test sur ${SERIAL}…"
   dev shell sh "$REMOTE/seed.sh" || die "l'écriture des fichiers a échoué"
   if [ "$NROOT" -gt 0 ]; then
     log "$NROOT fichiers aux noms refusés par Android (: ? < > | * \" \\) : écriture en root…"

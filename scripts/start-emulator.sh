@@ -76,7 +76,7 @@ emulator_running() { pgrep -f -- "qemu-system.* -avd $AVD( |\$)" >/dev/null 2>&1
 
 if [ "$STOP" = 1 ]; then
   if SERIAL=$(running_serial); then
-    log "Arrêt de $SERIAL…"
+    log "Arrêt de ${SERIAL}…"
     "$ADB" -s "$SERIAL" emu kill >/dev/null 2>&1 || true
   elif ! emulator_running; then
     log "Aucun émulateur « $AVD » en marche."
