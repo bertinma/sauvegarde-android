@@ -1,0 +1,13 @@
+# Dépendances et builds
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# Local
+.DS_Store
+.claude/settings.local.json
+.superpowers/
+
+# Clés de signature : jamais dans le dépôt
+*.key
