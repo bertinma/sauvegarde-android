@@ -2,6 +2,7 @@
 //! Le téléphone n'est jamais modifié : aucune commande d'écriture n'est exposée.
 
 pub mod server;
+pub mod sync;
 pub mod types;
 pub mod wire;
 
