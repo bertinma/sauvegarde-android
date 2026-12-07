@@ -1,6 +1,10 @@
 //! Client maison du serveur adb (protocole `host:*`, `sync:`, `shell:`).
 //! Le téléphone n'est jamais modifié : aucune commande d'écriture n'est exposée.
 
+pub mod device;
+pub mod info;
+#[cfg(test)]
+pub mod mem;
 pub mod server;
 pub mod sync;
 pub mod types;
