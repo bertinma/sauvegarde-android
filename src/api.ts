@@ -48,6 +48,27 @@ export type PreparedBackup = {
   phoneFolder: string;
 };
 
+export type Progress = {
+  bytesDone: number;
+  bytesTotal: number;
+  filesDone: number;
+  filesTotal: number;
+  currentFile: string;
+  bytesPerSec: number;
+  etaSecs: number | null;
+};
+export type EngineEvent = ({ type: "progress" } & Progress) | { type: "paused" } | { type: "resumed" };
+export type FailedFile = { remote: string; reason: ErrorCode };
+export type CopyReport = {
+  copiedFiles: number;
+  copiedBytes: number;
+  alreadyPresent: number;
+  failed: FailedFile[];
+  cancelled: boolean;
+  stopped: ErrorCode | null;
+  phoneRoot: string;
+};
+
 export const api = {
   setupStatus: () => invoke<{ installed: boolean }>("setup_status"),
   installTools: (acceptTerms: boolean) => invoke<void>("install_tools", { acceptTerms }),
@@ -60,6 +81,9 @@ export const api = {
     invoke<string>("set_phone_name", { dest, serial, name }),
   prepareBackup: (serial: string, dest: string, selection: Selection) =>
     invoke<PreparedBackup>("prepare_backup", { serial, dest, selection }),
+  startBackup: () => invoke<void>("start_backup"),
+  cancelBackup: () => invoke<void>("cancel_backup"),
+  retryFailed: (serial: string, dest: string) => invoke<PreparedBackup>("retry_failed", { serial, dest }),
 };
 
 const on =
@@ -71,3 +95,5 @@ export const onSetupProgress = on<SetupProgress>("setup-progress");
 export const onDevicesChanged = on<DeviceSnapshot[]>("devices-changed");
 export const onScanProgress = on<ScanEvent>("scan-progress");
 export const onWatchError = on<AppError>("watch-error");
+export const onCopyEvent = on<EngineEvent>("copy-event");
+export const onCopyFinished = on<CopyReport>("copy-finished");

@@ -70,6 +70,7 @@ impl AdbServer {
         Ok(stream)
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // interface du plan, utilisée par les tests
     pub fn devices(&self) -> Result<Vec<DeviceEntry>, AdbError> {
         let mut stream = self.request("host:devices")?;
         Ok(parse_device_list(&read_hex_string(&mut stream)?))

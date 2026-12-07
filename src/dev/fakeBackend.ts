@@ -3,7 +3,7 @@
 // http://localhost:1420/?telephone=pret|aucun|refuse
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { CategoryId, DeviceSnapshot, PreparedBackup } from "../api";
+import type { CategoryId, CopyReport, DeviceSnapshot, PreparedBackup } from "../api";
 
 const GB = 1024 ** 3;
 const SERIAL = "FP4-DEMO";
@@ -41,9 +41,75 @@ function device(): DeviceSnapshot[] {
   ];
 }
 
+/** Copie simulée : 8 s, débranchement entre 3 et 5 s. `?fin=plein` : disque plein à 70 %. */
+function simulateCopy(prepared: PreparedBackup, dest: string, cancelled: () => boolean): void {
+  const total = prepared.toCopyBytes;
+  const files = prepared.toCopyFiles;
+  const diskFull = new URLSearchParams(location.search).get("fin") === "plein";
+  const started = Date.now();
+  let paused = false;
+  const finish = (report: Partial<CopyReport>, ratio: number) =>
+    void emit("copy-finished", {
+      copiedFiles: Math.round(files * ratio),
+      copiedBytes: Math.round(total * ratio),
+      alreadyPresent: prepared.skippedFiles,
+      failed: [],
+      cancelled: false,
+      stopped: null,
+      phoneRoot: `${dest}/${prepared.phoneFolder}`,
+      ...report,
+    });
+  const timer = setInterval(() => {
+    const t = (Date.now() - started) / 1000;
+    const ratio = Math.min(1, t < 3 ? t / 8 : t < 5 ? 3 / 8 : (t - 2) / 8);
+    if (cancelled()) {
+      clearInterval(timer);
+      finish({ cancelled: true }, ratio);
+      return;
+    }
+    if (diskFull && ratio >= 0.7) {
+      clearInterval(timer);
+      finish({ stopped: "dest-full" }, ratio);
+      return;
+    }
+    if (t >= 3 && t < 5) {
+      if (!paused) void emit("copy-event", { type: "paused" });
+      paused = true;
+      return;
+    }
+    if (paused) void emit("copy-event", { type: "resumed" });
+    paused = false;
+    void emit("copy-event", {
+      type: "progress",
+      bytesDone: Math.round(total * ratio),
+      bytesTotal: total,
+      filesDone: Math.round(files * ratio),
+      filesTotal: files,
+      currentFile: `/sdcard/DCIM/Camera/IMG_2025${String(Math.round(ratio * 9999)).padStart(4, "0")}.jpg`,
+      bytesPerSec: t < 1 ? 0 : Math.round(41.5 * 1024 * 1024),
+      etaSecs: t < 1 ? null : Math.round((1 - ratio) * 1400),
+    });
+    if (ratio >= 1) {
+      clearInterval(timer);
+      finish(
+        {
+          copiedFiles: files - 2,
+          failed: [
+            { remote: "/sdcard/Download/facture-corrompue.pdf", reason: "read-failed" },
+            { remote: "/sdcard/DCIM/Camera/VID_20250801_mariage.mp4", reason: "device-gone" },
+          ],
+        },
+        1,
+      );
+    }
+  }, 250);
+}
+
 export function installFakeBackend() {
   const names = new Map<string, string>();
   let picks = 0;
+  let lastPrepared: { result: PreparedBackup; dest: string } | null = null;
+  let cancel = false;
   const later = <T>(ms: number, value: T) => new Promise<T>((r) => setTimeout(() => r(value), ms));
 
   mockIPC(
@@ -99,8 +165,34 @@ export function installFakeBackend() {
             },
             phoneFolder: names.get(dest) ?? "Fairphone FP4",
           };
+          lastPrepared = { result, dest };
           return later(900, result);
         }
+        case "start_backup":
+          if (!lastPrepared) throw { code: "internal", detail: "rien de préparé" };
+          cancel = false;
+          simulateCopy(lastPrepared.result, lastPrepared.dest, () => cancel);
+          return null;
+        case "cancel_backup":
+          cancel = true;
+          return null;
+        case "retry_failed": {
+          const dest = String(a.dest);
+          const result: PreparedBackup = {
+            toCopyFiles: 2,
+            toCopyBytes: 2_400_000_000,
+            skippedFiles: 0,
+            skippedBytes: 0,
+            rejected: [],
+            preflight: { needed: 2_400_000_000, available: 812 * GB, enoughSpace: true, tooBigForFat: [] },
+            phoneFolder: names.get(dest) ?? "Fairphone FP4",
+          };
+          lastPrepared = { result, dest };
+          return later(600, result);
+        }
+        case "plugin:opener|reveal_item_in_dir":
+          console.info("faux backend : ouverture du dossier", args);
+          return null;
         default:
           console.warn("faux backend : commande inconnue", cmd, args);
           return null;

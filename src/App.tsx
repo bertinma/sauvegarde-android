@@ -1,11 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useReducer, useState } from "react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   api,
   CATEGORY_ORDER,
+  onCopyEvent,
+  onCopyFinished,
   onDevicesChanged,
   onScanProgress,
   onWatchError,
   type CategoryId,
+  type CopyReport,
   type DeviceSnapshot,
   type Os,
   type PreparedBackup,
@@ -14,17 +18,20 @@ import {
 import { errorMessage } from "./errors";
 import { fr } from "./i18n/fr";
 import { DestinationPanel } from "./screens/DestinationPanel";
+import { DoneScreen } from "./screens/DoneScreen";
 import { GuideScreen } from "./screens/GuideScreen";
 import { HomeScreen, type Sizes } from "./screens/HomeScreen";
 import { NotCoveredScreen } from "./screens/NotCoveredScreen";
 import { PhoneNameDialog } from "./screens/PhoneNameDialog";
 import { RecapScreen } from "./screens/RecapScreen";
 import { SetupScreen } from "./screens/SetupScreen";
+import { TransferScreen } from "./screens/TransferScreen";
 import { connectionView } from "./state/connection";
+import { copyReducer, INITIAL_COPY } from "./state/copy";
 import { destinationStatus, selectedEstimate, useDestination } from "./state/destination";
 
 type Phase = "loading" | "setup" | "running";
-type Screen = "home" | "not-covered" | "recap";
+type Screen = "home" | "not-covered" | "recap" | "transfer" | "done";
 
 /** Suit les téléphones vus par adb, et depuis quand on attend sans téléphone. */
 function useDevices(enabled: boolean) {
@@ -84,6 +91,23 @@ export default function App() {
   const [preparing, setPreparing] = useState(false);
   const [prepError, setPrepError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<{ result: PreparedBackup; dest: string; serial: string } | null>(null);
+  const [copy, dispatchCopy] = useReducer(copyReducer, INITIAL_COPY);
+  const [report, setReport] = useState<CopyReport | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+
+  // Événements du moteur de copie.
+  useEffect(() => {
+    if (phase !== "running") return;
+    const unlisten = [
+      onCopyEvent(dispatchCopy),
+      onCopyFinished((r) => {
+        setReport(r);
+        setScreen("done");
+      }),
+    ];
+    return () => unlisten.forEach((u) => void u.then((f) => f()));
+  }, [phase]);
 
   // Tailles des catégories : une analyse par téléphone prêt.
   useEffect(() => {
@@ -144,6 +168,34 @@ export default function App() {
     await prepare(readySerial, dest, selection);
   }
 
+  async function startCopy() {
+    setActionError(null);
+    dispatchCopy({ type: "reset" });
+    // D'abord l'écran : une petite copie peut finir avant la réponse de start_backup.
+    setScreen("transfer");
+    try {
+      await api.startBackup();
+    } catch (e) {
+      setActionError(errorMessage(e));
+      setScreen("recap");
+    }
+  }
+
+  async function retryFailed() {
+    if (!prepared) return;
+    setActionError(null);
+    setRetrying(true);
+    try {
+      const result = await api.retryFailed(prepared.serial, prepared.dest);
+      setPrepared({ ...prepared, result });
+      setScreen("recap");
+    } catch (e) {
+      setActionError(errorMessage(e));
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   function toggle(id: CategoryId) {
     setSelected((s) => {
       const next = new Set(s);
@@ -164,10 +216,38 @@ export default function App() {
   let content = null;
   if (phase === "setup") content = <SetupScreen onInstalled={() => setPhase("running")} />;
   else if (phase === "running") {
-    if (screen === "not-covered") content = <NotCoveredScreen onBack={() => setScreen("home")} />;
+    // Pendant la copie et à la fin, on reste sur ces écrans même si le téléphone est débranché.
+    if (screen === "transfer")
+      content = (
+        <TransferScreen progress={copy.progress} paused={copy.paused} onCancel={() => void api.cancelBackup()} />
+      );
+    else if (screen === "done" && report)
+      content = (
+        <DoneScreen
+          report={report}
+          onRetry={report.failed.length > 0 && prepared ? () => void retryFailed() : undefined}
+          retrying={retrying}
+          error={actionError}
+          onOpen={() => void revealItemInDir(report.phoneRoot).catch((e) => setActionError(errorMessage(e)))}
+          onHome={() => {
+            setActionError(null);
+            setScreen("home");
+          }}
+        />
+      );
+    else if (screen === "not-covered") content = <NotCoveredScreen onBack={() => setScreen("home")} />;
     else if (readySerial && readyInfo && screen === "recap" && prepared?.serial === readySerial)
       content = (
-        <RecapScreen prepared={prepared.result} destination={prepared.dest} onBack={() => setScreen("home")} />
+        <RecapScreen
+          prepared={prepared.result}
+          destination={prepared.dest}
+          error={actionError}
+          onStart={() => void startCopy()}
+          onBack={() => {
+            setActionError(null);
+            setScreen("home");
+          }}
+        />
       );
     else if (readySerial && readyInfo)
       content = (

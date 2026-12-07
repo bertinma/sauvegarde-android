@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::adb::info::DeviceInfo;
 use crate::adb::server::AdbServer;
+use crate::backup::engine::{CopyControl, CopyReport};
 use crate::backup::plan::CopyPlan;
 use crate::error::AppError;
 use crate::watch::{DeviceSnapshot, Presence};
@@ -20,6 +21,10 @@ pub struct AppState {
     pub scan_cancel: Mutex<Arc<AtomicBool>>,
     /// Plan préparé par `prepare_backup`, en attente de `start_backup`.
     pub plan: Mutex<Option<CopyPlan>>,
+    /// Copie en cours (pour l'annuler).
+    pub copy: Mutex<Option<Arc<CopyControl>>>,
+    /// Rapport de la dernière copie (pour « Réessayer les échecs »).
+    pub last_report: Mutex<Option<CopyReport>>,
 }
 
 impl AppState {

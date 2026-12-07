@@ -17,6 +17,7 @@ use crate::adb::device::AdbDevice;
 use crate::adb::info::{DeviceInfo, read_device_info};
 use crate::adb::server::AdbServer;
 use crate::adb::types::{DeviceEntry, DeviceState};
+use crate::backup::engine::Reconnect;
 use crate::error::AppError;
 use crate::state::AppState;
 
@@ -49,6 +50,7 @@ impl Presence {
         self.changed.notify_all();
     }
 
+    #[cfg_attr(not(test), allow(dead_code))] // interface du plan, utilisée par les tests
     pub fn is_ready(&self, serial: &str) -> bool {
         Self::ready_in(&self.inner.lock().unwrap(), serial)
     }
@@ -82,6 +84,20 @@ impl Presence {
         if inner.generation == generation {
             let _ = self.changed.wait_timeout(inner, timeout);
         }
+    }
+}
+
+/// Pour le moteur de copie. Juste après un débranchement, le suivi peut encore voir le
+/// téléphone prêt : on lui laisse une seconde avant d'attendre son retour.
+impl Reconnect for Presence {
+    fn wait_ready(&self, serial: &str, cancel: &AtomicBool) -> bool {
+        for _ in 0..10 {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Presence::wait_ready(self, serial, cancel)
     }
 }
 

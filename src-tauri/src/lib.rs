@@ -25,6 +25,9 @@ pub fn run() {
             commands::destination_info,
             commands::set_phone_name,
             commands::prepare_backup,
+            commands::start_backup,
+            commands::cancel_backup,
+            commands::retry_failed,
         ])
         .build(tauri::generate_context!())
         .expect("erreur au lancement de l'application")

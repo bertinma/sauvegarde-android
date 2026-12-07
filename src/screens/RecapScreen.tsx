@@ -8,9 +8,9 @@ const SHOWN_REJECTED = 8;
 type Props = {
   prepared: PreparedBackup;
   destination: string;
-  /** Absent tant que la copie n'est pas branchée. */
-  onStart?: () => void;
+  onStart: () => void;
   onBack: () => void;
+  error?: string | null;
 };
 
 /** Chemin lisible : « DCIM/Camera/IMG_1.jpg » plutôt que « /sdcard/DCIM/… ». */
@@ -18,7 +18,7 @@ function shortRemote(remote: string): string {
   return remote.replace(/^\/sdcard\//, "");
 }
 
-export function RecapScreen({ prepared, destination, onStart, onBack }: Props) {
+export function RecapScreen({ prepared, destination, onStart, onBack, error = null }: Props) {
   const { preflight, rejected } = prepared;
   const sep = destination.includes("\\") ? "\\" : "/";
   const target = `${destination.replace(/[\\/]+$/, "")}${sep}${prepared.phoneFolder}`;
@@ -58,12 +58,18 @@ export function RecapScreen({ prepared, destination, onStart, onBack }: Props) {
         </div>
       )}
 
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+
       <div className="actions">
         {!nothing && (
           <button
             type="button"
             className="btn btn-primary"
-            disabled={!onStart || !preflight.enoughSpace}
+            disabled={!preflight.enoughSpace}
             onClick={onStart}
           >
             {t.start}

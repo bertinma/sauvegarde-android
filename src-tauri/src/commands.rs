@@ -13,6 +13,7 @@ use crate::adb::device::AdbDevice;
 use crate::adb::server::AdbServer;
 use crate::adb::types::RemoteEntry;
 use crate::backup::checks::{self, FsKind, Preflight};
+use crate::backup::engine::{CopyControl, run_copy};
 use crate::backup::plan::{self, Rejected};
 use crate::backup::registry;
 use crate::catalog::{self, CategoryId, CategorySize};
@@ -227,8 +228,17 @@ pub async fn prepare_backup(
     dest: String,
     selection: Selection,
 ) -> Result<PreparedBackup, AppError> {
+    prepare_and_keep(&state, serial, dest, selection).await
+}
+
+async fn prepare_and_keep(
+    state: &AppState,
+    serial: String,
+    dest: String,
+    selection: Selection,
+) -> Result<PreparedBackup, AppError> {
     let dest = existing_dir(&dest)?;
-    let dev = connect(&state, &serial)?;
+    let dev = connect(state, &serial)?;
     let sd_cards = state.sd_cards(&serial);
     let fallback_name = state.device_info(&serial).map(|i| i.display_name).unwrap_or_default();
     let (plan, prepared) = tauri::async_runtime::spawn_blocking(move || {
@@ -275,6 +285,74 @@ fn prepare(
     Ok((plan, prepared))
 }
 
+// ── Copie ─────────────────────────────────────────────────────────────────────
+
+/// Lance la copie du plan préparé. Émet `copy-event` pendant la copie, puis `copy-finished`.
+#[tauri::command]
+pub fn start_backup(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    let mut running = state.copy.lock().unwrap();
+    if running.is_some() {
+        return Err(AppError::internal("copie déjà en cours"));
+    }
+    let serial = state.plan.lock().unwrap().as_ref().map(|p| p.serial.clone());
+    let serial = serial.ok_or_else(|| AppError::internal("aucune sauvegarde préparée"))?;
+    let dev = connect(&state, &serial)?;
+    let Some(plan) = state.plan.lock().unwrap().take() else {
+        return Err(AppError::internal("aucune sauvegarde préparée"));
+    };
+    // L'analyse des catégories n'a plus d'intérêt et ralentirait la copie.
+    state.scan_cancel.lock().unwrap().store(true, Ordering::Relaxed);
+    let ctl = Arc::new(CopyControl::default());
+    *running = Some(ctl.clone());
+    let presence = state.presence.clone();
+    std::thread::spawn(move || {
+        // L'ordinateur ne se met pas en veille tant que ce garde existe.
+        let _awake = keepawake::Builder::default()
+            .idle(true)
+            .reason("Sauvegarde en cours")
+            .app_name("Sauvegarde Android")
+            .app_reverse_domain("fr.sauvegardeandroid.app")
+            .create()
+            .map_err(|e| log::warn!("mise en veille non bloquée : {e}"))
+            .ok();
+        let report = run_copy(&dev, &plan, &ctl, presence.as_ref(), &mut |event| {
+            let _ = app.emit("copy-event", event);
+        });
+        let state = app.state::<AppState>();
+        *state.copy.lock().unwrap() = None;
+        *state.last_report.lock().unwrap() = Some(report.clone());
+        let _ = app.emit("copy-finished", report);
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_backup(state: State<'_, AppState>) {
+    if let Some(ctl) = state.copy.lock().unwrap().as_ref() {
+        ctl.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Prépare une nouvelle copie des seuls fichiers en échec lors de la dernière copie.
+#[tauri::command]
+pub async fn retry_failed(
+    state: State<'_, AppState>,
+    serial: String,
+    dest: String,
+) -> Result<PreparedBackup, AppError> {
+    let paths: Vec<String> = state
+        .last_report
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|r| r.failed.iter().map(|f| f.remote.clone()).collect())
+        .unwrap_or_default();
+    if paths.is_empty() {
+        return Err(AppError::internal("aucun échec à réessayer"));
+    }
+    prepare_and_keep(&state, serial, dest, Selection::Paths { paths }).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,5 +395,55 @@ mod tests {
                 prepared.rejected
             );
         }
+    }
+
+    struct NoReconnect;
+    impl crate::backup::engine::Reconnect for NoReconnect {
+        fn wait_ready(&self, _: &str, _: &AtomicBool) -> bool {
+            false
+        }
+    }
+
+    /// Copie réelle depuis l'émulateur (sans les photos : la vidéo de 4,7 Go), puis
+    /// deuxième préparation : tout est déjà là.
+    #[test]
+    #[ignore]
+    fn live_copy_then_nothing_left() {
+        let adb = std::env::var("ADB_PATH").expect("ADB_PATH");
+        let serial = std::env::var("ADB_SERIAL").expect("ADB_SERIAL");
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Arc::new(AdbServer::new(adb.into()));
+        server.ensure_started().unwrap();
+        let dev = AdbDevice::connect(server, &serial).unwrap();
+        let ids = vec![
+            CategoryId::Whatsapp,
+            CategoryId::Documents,
+            CategoryId::Downloads,
+            CategoryId::Music,
+            CategoryId::Other,
+        ];
+        let (plan, prepared) =
+            prepare(&dev, &serial, tmp.path(), Selection::Categories { ids: ids.clone() }, &[], "Test").unwrap();
+        assert!(prepared.to_copy_files > 0);
+        let ctl = CopyControl::default();
+        let mut events = 0;
+        let report = run_copy(&dev, &plan, &ctl, &NoReconnect, &mut |_| events += 1);
+        eprintln!("{report:?} ({events} événements)");
+        assert_eq!(report.copied_files, prepared.to_copy_files);
+        assert!(report.failed.is_empty() && report.stopped.is_none() && !report.cancelled);
+        for job in &plan.jobs {
+            let meta = std::fs::metadata(&job.local).unwrap_or_else(|e| panic!("{} : {e}", job.local.display()));
+            assert_eq!(meta.len(), job.size, "{}", job.remote);
+            assert_eq!(
+                filetime::FileTime::from_last_modification_time(&meta).unix_seconds(),
+                job.mtime,
+                "{}",
+                job.remote
+            );
+            assert!(!crate::backup::engine::part_path(&job.local).exists());
+        }
+        let (_, again) = prepare(&dev, &serial, tmp.path(), Selection::Categories { ids }, &[], "Test").unwrap();
+        assert_eq!(again.to_copy_files, 0);
+        assert_eq!(again.skipped_files, prepared.to_copy_files);
     }
 }

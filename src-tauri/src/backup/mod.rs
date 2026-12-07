@@ -2,6 +2,7 @@
 //! plan de copie et contrôles avant copie.
 
 pub mod checks;
+pub mod engine;
 pub mod names;
 pub mod plan;
 pub mod registry;
