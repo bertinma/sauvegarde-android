@@ -185,7 +185,8 @@ export const fr = {
     etaUnknown: "Calcul du temps restant…",
     current: "En ce moment",
     keepPlugged: "Laisse le téléphone branché et l'ordinateur allumé jusqu'à la fin.",
-    paused: "Le téléphone a été débranché. Rebranche-le : la copie reprendra toute seule.",
+    paused:
+      "Le téléphone ne répond plus. Rebranche-le, et déverrouille-le s'il a redémarré : la copie reprendra toute seule.",
     cancel: "Annuler",
     confirmCancel: "Arrêter la copie ? Les fichiers déjà copiés restent sur le disque.",
     confirmYes: "Arrêter la copie",

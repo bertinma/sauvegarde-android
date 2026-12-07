@@ -19,10 +19,14 @@ use super::plan::{CopyJob, CopyPlan};
 use crate::adb::AdbError;
 use crate::adb::device::Device;
 
-/// Tentatives pour un même fichier quand le téléphone se débranche.
+/// Tentatives ratées d'affilée, pour un même fichier, avant de l'abandonner. Une tentative
+/// qui va plus loin que toutes les précédentes remet le compte à un : seul un fichier qui
+/// coupe la liaison sans jamais avancer (lecture qui plante toujours au même endroit) est
+/// abandonné, pas une grosse vidéo copiée avec un câble qui lâche de temps en temps.
 const MAX_TRIES: u32 = 3;
 const EMIT_EVERY: Duration = Duration::from_millis(250);
 const RATE_WINDOW: Duration = Duration::from_secs(3);
+const STORAGE_POLL: Duration = if cfg!(test) { Duration::from_millis(1) } else { Duration::from_millis(500) };
 
 #[derive(Default)]
 pub struct CopyControl {
@@ -239,6 +243,30 @@ fn local_failure(e: io::Error, what: &str, path: &Path) -> Failure {
     if e.kind() == io::ErrorKind::InvalidFilename { Failure::BadName } else { Failure::Local(dest_error_code(&e)) }
 }
 
+/// Racine du stockage qui contient `remote` : la mémoire du téléphone ou une carte SD.
+fn storage_root(remote: &str) -> &str {
+    match remote.strip_prefix("/storage/").and_then(|rest| rest.find('/')) {
+        Some(end) => &remote[.."/storage/".len() + end],
+        None => "/sdcard",
+    }
+}
+
+/// Après un redémarrage, adb revoit le téléphone avant que son stockage soit monté (ou,
+/// sur un vrai téléphone, déverrouillé) : tout y semble alors introuvable. On attend que
+/// la racine liste quelque chose ; `false` si `cancel` passe à vrai.
+fn wait_storage(dev: &dyn Device, remote: &str, cancel: &AtomicBool) -> bool {
+    let root = storage_root(remote);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        if matches!(dev.list(root), Ok(entries) if !entries.is_empty()) {
+            return true;
+        }
+        std::thread::sleep(STORAGE_POLL);
+    }
+}
+
 /// `nom.part` à côté du fichier final, raccourci si besoin pour rester sous 255 octets.
 pub(crate) fn part_path(local: &Path) -> PathBuf {
     let name = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -327,6 +355,7 @@ pub fn run_copy(
         }
         meter.start_file(&job.remote);
         let mut tries = 0;
+        let mut furthest = 0;
         loop {
             let fail = |report: &mut CopyReport, meter: &mut Meter, emit: &mut dyn FnMut(EngineEvent), reason| {
                 report.failed.push(FailedFile { remote: job.remote.clone(), reason });
@@ -358,6 +387,10 @@ pub fn run_copy(
                     break;
                 }
                 Err(Failure::Remote(e)) if e.is_disconnect() => {
+                    if meter.file_bytes > furthest {
+                        furthest = meter.file_bytes;
+                        tries = 0;
+                    }
                     meter.rewind_file();
                     tries += 1;
                     if tries >= MAX_TRIES {
@@ -365,7 +398,8 @@ pub fn run_copy(
                         break;
                     }
                     emit(EngineEvent::Paused);
-                    if !reconnect.wait_ready(&plan.serial, &ctl.cancel) {
+                    if !reconnect.wait_ready(&plan.serial, &ctl.cancel) || !wait_storage(dev, &job.remote, &ctl.cancel)
+                    {
                         report.cancelled = true;
                         break 'jobs;
                     }
@@ -415,14 +449,14 @@ mod tests {
         }
     }
 
-    /// Téléphone qui se débranche à chaque lecture.
+    /// Téléphone qui se débranche à chaque lecture (son stockage, lui, répond).
     struct FlakyDevice;
     impl Device for FlakyDevice {
         fn serial(&self) -> &str {
             "S"
         }
-        fn list(&self, _: &str) -> Result<Vec<RemoteEntry>, AdbError> {
-            Ok(vec![])
+        fn list(&self, dir: &str) -> Result<Vec<RemoteEntry>, AdbError> {
+            Ok(vec![entry(&format!("{dir}/DCIM"), 0)])
         }
         fn stat(&self, _: &str) -> Result<Option<RemoteStat>, AdbError> {
             Ok(None)
@@ -434,6 +468,77 @@ mod tests {
         }
         fn shell(&self, _: ReadOnlyCmd) -> Result<String, AdbError> {
             Ok(String::new())
+        }
+    }
+
+    /// Téléphone qui redémarre pendant la copie : la première lecture est coupée, puis adb
+    /// le revoit avant que son stockage soit monté. Pendant `not_ready` opérations, tout
+    /// semble vide ou introuvable (ce qu'on observe sur l'émulateur pendant ~7 s).
+    struct RebootingDevice {
+        inner: MemDevice,
+        cut: AtomicBool,
+        not_ready: AtomicUsize,
+    }
+    impl RebootingDevice {
+        fn booting(&self) -> bool {
+            self.not_ready.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok()
+        }
+    }
+    impl Device for RebootingDevice {
+        fn serial(&self) -> &str {
+            self.inner.serial()
+        }
+        fn list(&self, dir: &str) -> Result<Vec<RemoteEntry>, AdbError> {
+            if self.booting() { Ok(vec![]) } else { self.inner.list(dir) }
+        }
+        fn stat(&self, path: &str) -> Result<Option<RemoteStat>, AdbError> {
+            if self.booting() { Ok(None) } else { self.inner.stat(path) }
+        }
+        fn pull(&self, path: &str, sink: &mut dyn Write, on_bytes: &mut dyn FnMut(u64)) -> Result<u64, AdbError> {
+            if !self.cut.swap(true, Ordering::SeqCst) {
+                let result = self.inner.pull(path, sink, on_bytes);
+                self.not_ready.store(3, Ordering::SeqCst);
+                return result;
+            }
+            if self.booting() {
+                return Err(AdbError::Fail("No such file or directory".into()));
+            }
+            self.inner.pull(path, sink, on_bytes)
+        }
+        fn shell(&self, cmd: ReadOnlyCmd) -> Result<String, AdbError> {
+            self.inner.shell(cmd)
+        }
+    }
+
+    /// Câble qui lâche plusieurs fois pendant un même fichier : chaque lecture est coupée
+    /// après le nombre d'octets suivant de `cuts`, puis les lectures passent.
+    struct LooseCable {
+        inner: MemDevice,
+        cuts: std::sync::Mutex<VecDeque<u64>>,
+    }
+    impl LooseCable {
+        fn new(inner: MemDevice, cuts: &[u64]) -> Self {
+            Self { inner, cuts: std::sync::Mutex::new(cuts.iter().copied().collect()) }
+        }
+    }
+    impl Device for LooseCable {
+        fn serial(&self) -> &str {
+            self.inner.serial()
+        }
+        fn list(&self, dir: &str) -> Result<Vec<RemoteEntry>, AdbError> {
+            self.inner.list(dir)
+        }
+        fn stat(&self, path: &str) -> Result<Option<RemoteStat>, AdbError> {
+            self.inner.stat(path)
+        }
+        fn pull(&self, path: &str, sink: &mut dyn Write, on_bytes: &mut dyn FnMut(u64)) -> Result<u64, AdbError> {
+            if let Some(at) = self.cuts.lock().unwrap().pop_front() {
+                self.inner.fail_next_pull(path, at);
+            }
+            self.inner.pull(path, sink, on_bytes)
+        }
+        fn shell(&self, cmd: ReadOnlyCmd) -> Result<String, AdbError> {
+            self.inner.shell(cmd)
         }
     }
 
@@ -503,6 +608,37 @@ mod tests {
     }
 
     #[test]
+    fn after_a_reboot_waits_for_storage_before_resuming() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = MemDevice::new("S").with_file("/sdcard/Movies/a.mp4", b"0123456789", MTIME).with_file(
+            "/sdcard/Music/b.mp3",
+            b"xyz",
+            MTIME,
+        );
+        inner.fail_next_pull("/sdcard/Movies/a.mp4", 3);
+        let dev = RebootingDevice { inner, cut: AtomicBool::new(false), not_ready: AtomicUsize::new(0) };
+        let plan = plan_for(tmp.path(), &[entry("/sdcard/Movies/a.mp4", 10), entry("/sdcard/Music/b.mp3", 3)]);
+        let (report, events) = run(&dev, &plan, &FakeReconnect::new(true));
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.copied_files, 2);
+        assert_eq!(std::fs::read(tmp.path().join("Movies/a.mp4")).unwrap(), b"0123456789");
+        assert!(events.contains(&EngineEvent::Resumed));
+        assert!(part_files(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn storage_root_is_internal_storage_or_the_sd_card() {
+        assert_eq!(storage_root("/sdcard/DCIM/Camera/a.jpg"), "/sdcard");
+        assert_eq!(storage_root("/storage/1A2B-3C4D/DCIM/a.jpg"), "/storage/1A2B-3C4D");
+    }
+
+    #[test]
+    fn waiting_for_storage_gives_up_on_cancel() {
+        let dev = MemDevice::new("S");
+        assert!(!wait_storage(&dev, "/sdcard/a.jpg", &AtomicBool::new(true)));
+    }
+
+    #[test]
     fn cancel_while_waiting_reconnect_stops() {
         let tmp = tempfile::tempdir().unwrap();
         let dev = MemDevice::new("S").with_file("/sdcard/DCIM/a.jpg", b"0123456789", MTIME);
@@ -524,6 +660,36 @@ mod tests {
         assert_eq!(report.failed.len(), 2);
         assert!(report.failed.iter().all(|f| f.reason == "device-gone"));
         assert_eq!(reconnect.calls.load(Ordering::SeqCst), 4);
+        assert!(part_files(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn cuts_after_real_progress_do_not_use_up_the_tries() {
+        // Ce qu'on a vu sur l'émulateur : coupure, reprise qui va plus loin puis nouvelle
+        // coupure, puis une coupure tout de suite après : le fichier doit quand même passer.
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = MemDevice::new("S").with_file("/sdcard/Movies/v.mp4", b"0123456789", MTIME);
+        let dev = LooseCable::new(inner, &[3, 7, 1]);
+        let plan = plan_for(tmp.path(), &[entry("/sdcard/Movies/v.mp4", 10)]);
+        let reconnect = FakeReconnect::new(true);
+        let (report, _) = run(&dev, &plan, &reconnect);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.copied_files, 1);
+        assert_eq!(std::fs::read(tmp.path().join("Movies/v.mp4")).unwrap(), b"0123456789");
+        assert_eq!(reconnect.calls.load(Ordering::SeqCst), 3);
+        assert!(part_files(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn cuts_that_never_get_further_give_up_after_three_tries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = MemDevice::new("S").with_file("/sdcard/Movies/v.mp4", b"0123456789", MTIME);
+        let dev = LooseCable::new(inner, &[6, 2, 4]);
+        let plan = plan_for(tmp.path(), &[entry("/sdcard/Movies/v.mp4", 10)]);
+        let reconnect = FakeReconnect::new(true);
+        let (report, _) = run(&dev, &plan, &reconnect);
+        assert_eq!(report.failed, [FailedFile { remote: "/sdcard/Movies/v.mp4".into(), reason: "device-gone" }]);
+        assert_eq!(reconnect.calls.load(Ordering::SeqCst), 2);
         assert!(part_files(tmp.path()).is_empty());
     }
 

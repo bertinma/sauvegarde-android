@@ -532,4 +532,109 @@ mod tests {
         assert_eq!(again.to_copy_files, 0);
         assert_eq!(again.skipped_files, prepared.to_copy_files);
     }
+
+    /// Note chaque échec de lecture, pour voir ce que renvoie l'émulateur pendant une coupure.
+    struct LoggingDevice<'a>(&'a AdbDevice, std::time::Instant);
+    impl crate::adb::device::Device for LoggingDevice<'_> {
+        fn serial(&self) -> &str {
+            self.0.serial()
+        }
+        fn list(&self, dir: &str) -> Result<Vec<crate::adb::types::RemoteEntry>, crate::adb::AdbError> {
+            let r = self.0.list(dir);
+            if let Err(e) = &r {
+                eprintln!("{:>6.1}s list {dir} : {e:?}", self.1.elapsed().as_secs_f32());
+            }
+            r
+        }
+        fn stat(&self, path: &str) -> Result<Option<crate::adb::types::RemoteStat>, crate::adb::AdbError> {
+            self.0.stat(path)
+        }
+        fn pull(
+            &self,
+            path: &str,
+            sink: &mut dyn std::io::Write,
+            on_bytes: &mut dyn FnMut(u64),
+        ) -> Result<u64, crate::adb::AdbError> {
+            eprintln!("{:>6.1}s pull {path}", self.1.elapsed().as_secs_f32());
+            let r = self.0.pull(path, sink, on_bytes);
+            if let Err(e) = &r {
+                eprintln!(
+                    "{:>6.1}s   échec : {e:?} (déconnexion : {})",
+                    self.1.elapsed().as_secs_f32(),
+                    e.is_disconnect()
+                );
+            }
+            r
+        }
+        fn shell(&self, cmd: crate::adb::device::ReadOnlyCmd) -> Result<String, crate::adb::AdbError> {
+            self.0.shell(cmd)
+        }
+    }
+
+    /// Comme `Presence`, mais en interrogeant le serveur (pas de fil de suivi dans un test).
+    struct PollReconnect(Arc<AdbServer>, std::time::Instant);
+    impl crate::backup::engine::Reconnect for PollReconnect {
+        fn wait_ready(&self, serial: &str, cancel: &std::sync::atomic::AtomicBool) -> bool {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return false;
+                }
+                let list = self.0.devices().unwrap_or_default();
+                if list.iter().any(|d| d.serial == serial && d.state == crate::adb::types::DeviceState::Device) {
+                    eprintln!("{:>6.1}s téléphone de nouveau prêt", self.1.elapsed().as_secs_f32());
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
+    }
+
+    /// Coupe l'émulateur pendant la copie de la vidéo de 4,7 Go, puis le relance : la copie
+    /// doit se mettre en pause, reprendre et aller au bout, sans échec. Arrête et relance
+    /// vraiment l'émulateur (scripts/start-emulator.sh) ; demande ~10 Go libres.
+    #[test]
+    #[ignore]
+    fn live_copy_survives_emulator_restart() {
+        let adb = std::env::var("ADB_PATH").expect("ADB_PATH");
+        let serial = std::env::var("ADB_SERIAL").expect("ADB_SERIAL");
+        let tmp = tempfile::tempdir().unwrap();
+        let server = Arc::new(AdbServer::new(adb.clone().into()));
+        server.ensure_started().unwrap();
+        let adb_dev = AdbDevice::connect(server.clone(), &serial).unwrap();
+        let t0 = std::time::Instant::now();
+        let dev = LoggingDevice(&adb_dev, t0);
+        let paths = vec!["/sdcard/Movies/grosse-video.mp4".to_string(), "/sdcard/Music".to_string()];
+        let (plan, prepared) = prepare(&adb_dev, &serial, tmp.path(), Selection::Paths { paths }, &[], "Test").unwrap();
+        assert!(prepared.to_copy_files >= 2);
+
+        // Coupure quand 400 Mo de la vidéo sont arrivés, puis relance de l'émulateur.
+        let video = plan.jobs.iter().find(|j| j.remote.ends_with("grosse-video.mp4")).unwrap().local.clone();
+        let part = crate::backup::engine::part_path(&video);
+        let (adb2, serial2) = (adb.clone(), serial.clone());
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/start-emulator.sh");
+        let killer = std::thread::spawn(move || {
+            while std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0) < 400_000_000 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            eprintln!("{:>6.1}s coupure de l'émulateur", t0.elapsed().as_secs_f32());
+            std::process::Command::new(&adb2).args(["-s", &serial2, "emu", "kill"]).status().unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            eprintln!("{:>6.1}s relance de l'émulateur", t0.elapsed().as_secs_f32());
+            assert!(std::process::Command::new(script).status().unwrap().success());
+            eprintln!("{:>6.1}s émulateur démarré", t0.elapsed().as_secs_f32());
+        });
+
+        let ctl = CopyControl::default();
+        let report = run_copy(&dev, &plan, &ctl, &PollReconnect(server, t0), &mut |e| {
+            if !matches!(e, crate::backup::engine::EngineEvent::Progress(_)) {
+                eprintln!("{:>6.1}s {e:?}", t0.elapsed().as_secs_f32());
+            }
+        });
+        killer.join().unwrap();
+        eprintln!("{report:?}");
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.copied_files, prepared.to_copy_files);
+        assert_eq!(std::fs::metadata(&video).unwrap().len(), 4_718_592_000);
+    }
 }
