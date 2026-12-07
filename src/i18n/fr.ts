@@ -19,11 +19,91 @@ export const fr = {
   },
 
   guide: {
-    title: "Brancher le téléphone",
+    waitingTitle: "Branche le téléphone à l'ordinateur",
+    waitingText:
+      "Utilise le câble USB du chargeur. Le téléphone doit être allumé et déverrouillé.",
+    waitingStatus: "En attente du téléphone…",
+    openGuide: "Comment activer le débogage USB ?",
+    hint: "Rien ne se passe ? Le débogage USB n'est sans doute pas encore activé sur le téléphone.",
+    hintButton: "Activer le débogage USB",
+    driverTitle: "Sous Windows, il faut parfois un pilote",
+    driverText:
+      "Si le téléphone n'apparaît toujours pas, installe le pilote USB de son fabricant " +
+      "(Samsung, Xiaomi…) ou le pilote USB de Google, puis rebranche le câble.",
+    driverLink: "Trouver le pilote USB du téléphone",
+    unauthorizedTitle: "Autorise cet ordinateur sur le téléphone",
+    unauthorizedText:
+      "Une fenêtre « Autoriser le débogage USB ? » est ouverte sur le téléphone. " +
+      "Coche « Toujours autoriser sur cet ordinateur », puis touche « Autoriser ».",
+    unauthorizedMissing:
+      "Tu ne vois pas la fenêtre ? Déverrouille le téléphone, puis débranche et rebranche le câble.",
+    offlineTitle: "Débranche puis rebranche le câble",
+    offlineText: "Le téléphone ne répond pas. Débranche le câble, attends quelques secondes, puis rebranche-le.",
+    noPermissionsTitle: "L'ordinateur n'a pas accès au téléphone",
+    noPermissionsText: "Débranche et rebranche le câble. Si rien ne change, redémarre l'ordinateur.",
+    severalTitle: "Plusieurs téléphones sont branchés",
+    severalText: "Débranche ceux que tu ne veux pas sauvegarder : l'application en sauvegarde un à la fois.",
+    stepOf: (n: number, total: number) => `Étape ${n} sur ${total}`,
+    previous: "Précédent",
+    next: "Suivant",
+    close: "Fermer le guide",
+    steps: [
+      {
+        title: "Ouvre « À propos du téléphone »",
+        text:
+          "Sur le téléphone, ouvre l'application Paramètres (la roue dentée). " +
+          "Descends tout en bas et touche « À propos du téléphone ».",
+      },
+      {
+        title: "Touche 7 fois « Numéro de build »",
+        text:
+          "Touche « Numéro de build » sept fois de suite. Le téléphone peut demander ton code. " +
+          "Un message indique ensuite que tu es développeur : c'est normal.",
+        variants: [
+          "Samsung : À propos du téléphone, puis Informations sur le logiciel, puis Numéro de version.",
+          "Xiaomi : À propos du téléphone, puis Version MIUI (ou Version HyperOS).",
+        ],
+        variantsTitle: "Sur certains téléphones, le nom change",
+      },
+      {
+        title: "Active le débogage USB",
+        text:
+          "Reviens dans Paramètres, puis Système, puis Options pour les développeurs. " +
+          "Active « Débogage USB » et confirme. Sur Samsung, « Options de développement » est tout en bas des Paramètres.",
+      },
+      {
+        title: "Branche le câble",
+        text: "Relie le téléphone à l'ordinateur avec le câble USB. Garde le téléphone déverrouillé.",
+      },
+      {
+        title: "Autorise cet ordinateur",
+        text:
+          "Sur le téléphone, coche « Toujours autoriser sur cet ordinateur », puis touche « Autoriser ». " +
+          "L'application continue toute seule.",
+      },
+    ],
   },
 
   home: {
-    title: "Ton téléphone",
+    androidVersion: (v: string) => `Android ${v}`,
+    storage: (used: string, total: string) => `${used} utilisés sur ${total}`,
+    categoriesTitle: "Quoi sauvegarder",
+    categories: {
+      photos: { label: "Photos et vidéos", hint: "Appareil photo, captures d'écran, films" },
+      whatsapp: { label: "Médias WhatsApp", hint: "Photos, vidéos et messages vocaux reçus" },
+      documents: { label: "Documents", hint: "" },
+      downloads: { label: "Téléchargements", hint: "" },
+      music: { label: "Musique et enregistrements", hint: "" },
+      "sd-card": { label: "Carte SD", hint: "Tout le contenu de la carte mémoire" },
+      other: { label: "Autres fichiers", hint: "Fichiers d'autres applications (Telegram, Signal…)" },
+    },
+    counting: (files: string) => `Calcul en cours… ${files} fichiers`,
+    size: (files: string, bytes: string) => `${files} fichiers, ${bytes}`,
+    empty: "Vide",
+    backupAll: "Tout sauvegarder",
+    backupSelected: "Sauvegarder la sélection",
+    browse: "Parcourir le téléphone",
+    notCoveredLink: "Ce que l'application ne copie pas (contacts, SMS…)",
   },
 
   browse: {
@@ -40,6 +120,36 @@ export const fr = {
 
   notCovered: {
     title: "Ce que l'application ne copie pas",
+    intro:
+      "L'application copie les fichiers du téléphone. Certaines choses ne sont pas des fichiers : " +
+      "voici comment les récupérer.",
+    back: "Retour",
+    items: [
+      {
+        title: "Contacts",
+        text:
+          "Dans l'application Contacts, choisis « Exporter » vers un fichier .vcf, enregistré dans " +
+          "Téléchargements. Relance ensuite la sauvegarde : le fichier sera copié avec le reste.",
+      },
+      {
+        title: "SMS",
+        text:
+          "Ils sont sauvegardés avec le compte Google du téléphone (Paramètres, puis Google, puis Sauvegarde), " +
+          "ou avec une application de sauvegarde des SMS.",
+      },
+      {
+        title: "Conversations WhatsApp",
+        text:
+          "Dans WhatsApp : Paramètres, puis Discussions, puis Sauvegarde des discussions. " +
+          "Les photos et vidéos reçues, elles, sont dans la catégorie « Médias WhatsApp ».",
+      },
+      {
+        title: "Données des applications",
+        text:
+          "Les réglages et données internes des applications (jeux, banques…) restent protégés par Android. " +
+          "Chaque application propose en général sa propre sauvegarde.",
+      },
+    ],
   },
 
   update: {
