@@ -1,0 +1,40 @@
+//! Client maison du serveur adb (protocole `host:*`, `sync:`, `shell:`).
+//! Le téléphone n'est jamais modifié : aucune commande d'écriture n'est exposée.
+
+pub mod server;
+pub mod types;
+pub mod wire;
+
+use std::io::ErrorKind;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AdbError {
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("fail: {0}")]
+    Fail(String),
+    #[error("protocol: {0}")]
+    Protocol(String),
+}
+
+impl AdbError {
+    /// Vrai si l'erreur signifie que le téléphone (ou le serveur adb) a disparu.
+    pub fn is_disconnect(&self) -> bool {
+        match self {
+            AdbError::Io(e) => matches!(
+                e.kind(),
+                ErrorKind::UnexpectedEof
+                    | ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
+                    | ErrorKind::WouldBlock
+            ),
+            AdbError::Fail(m) => {
+                let m = m.to_lowercase();
+                m.contains("not found") || m.contains("offline") || m.contains("closed")
+            }
+            AdbError::Protocol(_) => false,
+        }
+    }
+}
