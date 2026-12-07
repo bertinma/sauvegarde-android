@@ -63,6 +63,19 @@ pub fn walk(
     Ok(())
 }
 
+/// Contenu d'un dossier pour « Parcourir » : les dossiers puis les fichiers, triés sans tenir compte
+/// de la casse. Sans fichiers cachés, noms exclus, liens ni données des applications (`skip`).
+pub fn list_visible(dev: &dyn Device, dir: &str, skip: &[String]) -> Result<Vec<RemoteEntry>, AdbError> {
+    let mut entries: Vec<RemoteEntry> = dev
+        .list(dir)?
+        .into_iter()
+        .filter(|e| matches!(e.kind, EntryKind::Dir | EntryKind::File))
+        .filter(|e| !e.name.starts_with('.') && !is_excluded_name(&e.name, &e.kind) && !is_skipped(&e.path, skip))
+        .collect();
+    entries.sort_by_cached_key(|e| (e.kind != EntryKind::Dir, e.name.to_lowercase()));
+    Ok(entries)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CategorySize {
@@ -139,6 +152,26 @@ mod tests {
         let mut p: Vec<String> = v.drain(..).map(|e| e.path).collect();
         p.sort();
         p
+    }
+
+    #[test]
+    fn list_visible_sorts_folders_first_and_hides_the_rest() {
+        let dev = MemDevice::new("S")
+            .with_file("/sdcard/b.txt", b"b", 1)
+            .with_file("/sdcard/A.txt", b"a", 1)
+            .with_file("/sdcard/.nomedia", b"", 1)
+            .with_file("/sdcard/.trashed-1-x.jpg", b"x", 1)
+            .with_file("/sdcard/Zed/x", b"x", 1)
+            .with_file("/sdcard/alpha/x", b"x", 1)
+            .with_file("/sdcard/.hidden/x", b"x", 1)
+            .with_file("/sdcard/Android/data/app/x", b"x", 1)
+            .with_file("/sdcard/Android/obb/app/x", b"x", 1)
+            .with_file("/sdcard/Android/media/x", b"x", 1);
+        let skip = skip_prefixes(CategoryId::SdCard, &[]);
+        let names = |dir: &str| list_visible(&dev, dir, &skip).unwrap().into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(names("/sdcard"), ["alpha", "Android", "Zed", "A.txt", "b.txt"]);
+        assert_eq!(names("/sdcard/Android"), ["media"]);
+        assert!(list_visible(&MemDevice::new("S").with_unreadable_dir("/sdcard/X"), "/sdcard/X", &skip).is_err());
     }
 
     #[test]

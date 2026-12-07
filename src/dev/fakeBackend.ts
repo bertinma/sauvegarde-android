@@ -3,7 +3,7 @@
 // http://localhost:1420/?telephone=pret|aucun|refuse
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { CategoryId, CopyReport, DeviceSnapshot, PreparedBackup } from "../api";
+import type { CategoryId, CopyReport, DeviceSnapshot, PreparedBackup, RemoteEntry } from "../api";
 
 const GB = 1024 ** 3;
 const SERIAL = "FP4-DEMO";
@@ -39,6 +39,64 @@ function device(): DeviceSnapshot[] {
       },
     },
   ];
+}
+
+const MB = 1024 ** 2;
+const DAY = 86_400;
+
+/** Arborescence inventée : quelques dossiers connus, des photos, des vidéos et des documents. */
+const TREE: Record<string, (string | [string, number])[]> = {
+  "/sdcard": ["Alarms", "Android", "DCIM", "Documents", "Download", "Music", "Pictures", "Recordings", ["notes.txt", 2_400]],
+  "/sdcard/Android": ["media"],
+  "/sdcard/Android/media": [],
+  "/sdcard/DCIM": ["Camera", "Screenshots"],
+  "/sdcard/Documents": [["Contrat location.pdf", 1.2 * MB], ["Recette tarte aux pommes.docx", 48_000], ["Impôts 2025.pdf", 3.4 * MB]],
+  "/sdcard/Download": [["facture-corrompue.pdf", 220_000], ["billet-train.pdf", 140_000], ["photos-mariage.zip", 640 * MB]],
+  "/sdcard/Music": [["Chanson du dimanche.mp3", 6.1 * MB]],
+  "/sdcard/Pictures": ["Screenshots", "WhatsApp"],
+  "/sdcard/Pictures/Screenshots": [],
+  "/sdcard/Pictures/WhatsApp": [],
+  "/sdcard/Recordings": [["Réunion parents.m4a", 12 * MB]],
+  "/sdcard/Alarms": [],
+  "/storage/1A2B-3C4D": ["DCIM", "Musique"],
+  "/storage/1A2B-3C4D/DCIM": [],
+  "/storage/1A2B-3C4D/Musique": [["Album vacances.flac", 38 * MB]],
+};
+
+function photos(prefix: string, count: number, videoEvery: number): [string, number][] {
+  return Array.from({ length: count }, (_, i) => {
+    const day = String(1 + (i % 28)).padStart(2, "0");
+    return i % videoEvery === videoEvery - 1
+      ? [`VID_202508${day}_${1000 + i}.mp4`, 180 * MB]
+      : [`${prefix}_202508${day}_${1000 + i}.jpg`, 3.2 * MB];
+  });
+}
+TREE["/sdcard/DCIM/Camera"] = photos("IMG", 60, 9);
+TREE["/sdcard/DCIM/Screenshots"] = photos("Screenshot", 12, 999);
+TREE["/storage/1A2B-3C4D/DCIM"] = photos("IMG", 24, 7);
+
+function fakeList(dir: string): RemoteEntry[] {
+  const children = TREE[dir];
+  if (!children) throw { code: "dir-unreadable", detail: dir };
+  const base = Date.UTC(2025, 7, 1) / 1000;
+  return children
+    .map((c, i): RemoteEntry => {
+      const [name, size] = typeof c === "string" ? [c, 0] : c;
+      return { path: `${dir}/${name}`, name, kind: typeof c === "string" ? "dir" : "file", size: Math.round(size), mtime: base + i * DAY };
+    })
+    .sort((a, b) => Number(a.kind !== "dir") - Number(b.kind !== "dir") || a.name.localeCompare(b.name, "fr", { sensitivity: "base" }));
+}
+
+/** Aperçu inventé : un dégradé dont la teinte dépend du nom. */
+function fakeThumbnail(entry: RemoteEntry): string {
+  let hue = 0;
+  for (const ch of entry.name) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="192"><defs><linearGradient id="g" x2="1" y2="1">` +
+    `<stop offset="0" stop-color="hsl(${hue} 45% 72%)"/><stop offset="1" stop-color="hsl(${(hue + 50) % 360} 40% 42%)"/>` +
+    `</linearGradient></defs><rect width="256" height="192" fill="url(#g)"/>` +
+    `<circle cx="190" cy="52" r="22" fill="hsl(48 90% 80%)"/><path d="M0 192 L80 110 L140 160 L190 120 L256 192Z" fill="hsl(${hue} 30% 28%)"/></svg>`;
+  return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
 /** Copie simulée : 8 s, débranchement entre 3 et 5 s. `?fin=plein` : disque plein à 70 %. */
@@ -129,6 +187,10 @@ export function installFakeBackend() {
             setTimeout(() => void emit("scan-progress", { serial: SERIAL, id, files, bytes: Math.round(bytes), done: true }), 400 * (i + 1));
           });
           return null;
+        case "list_dir":
+          return later(250, null).then(() => fakeList(String(a.path)));
+        case "get_thumbnail":
+          return later(150 + Math.random() * 250, fakeThumbnail(a.entry as RemoteEntry));
         case "plugin:dialog|open":
           return FOLDERS[picks++ % FOLDERS.length];
         case "destination_info": {
@@ -145,6 +207,21 @@ export function installFakeBackend() {
           return String(a.name);
         case "prepare_backup": {
           const dest = String(a.dest);
+          const selection = a.selection as { kind: string; paths?: string[] };
+          if (selection.kind === "paths") {
+            const picked = selection.paths ?? [];
+            const result: PreparedBackup = {
+              toCopyFiles: picked.length * 3,
+              toCopyBytes: Math.round(picked.length * 9.6 * MB),
+              skippedFiles: 0,
+              skippedBytes: 0,
+              rejected: [],
+              preflight: { needed: Math.round(picked.length * 9.6 * MB), available: 812 * GB, enoughSpace: true, tooBigForFat: [] },
+              phoneFolder: names.get(dest) ?? "Fairphone FP4",
+            };
+            lastPrepared = { result, dest };
+            return later(600, result);
+          }
           const fat = dest.includes("FAT");
           const result: PreparedBackup = {
             toCopyFiles: fat ? 11_160 : 12_163,

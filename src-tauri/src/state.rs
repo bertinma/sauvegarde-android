@@ -8,6 +8,7 @@ use crate::adb::server::AdbServer;
 use crate::backup::engine::{CopyControl, CopyReport};
 use crate::backup::plan::CopyPlan;
 use crate::error::AppError;
+use crate::thumbs::Limiter;
 use crate::watch::{DeviceSnapshot, Presence};
 
 #[derive(Default)]
@@ -25,6 +26,8 @@ pub struct AppState {
     pub copy: Mutex<Option<Arc<CopyControl>>>,
     /// Rapport de la dernière copie (pour « Réessayer les échecs »).
     pub last_report: Mutex<Option<CopyReport>>,
+    /// Aperçus en cours de calcul (deux au plus).
+    pub previews: Limiter,
 }
 
 impl AppState {

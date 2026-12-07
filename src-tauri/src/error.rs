@@ -1,7 +1,8 @@
 //! Erreurs envoyées à l'interface : un code (traduit par `fr.errors`) et un détail pour les journaux.
 //!
 //! Codes : "terms-not-accepted" "network" "checksum" "extract" "adb-start" "device-gone" "read-failed"
-//!         "dest-unavailable" "dest-full" "too-big-for-fat" "too-big" "internal"
+//!         "dest-unavailable" "dest-full" "too-big-for-fat" "too-big" "dir-unreadable"
+//!         "dest-readonly" "bad-name" "internal"
 
 use serde::Serialize;
 

@@ -13,10 +13,12 @@ import {
   type DeviceSnapshot,
   type Os,
   type PreparedBackup,
+  type RemoteEntry,
   type Selection,
 } from "./api";
 import { errorMessage } from "./errors";
 import { fr } from "./i18n/fr";
+import { BrowseScreen } from "./screens/BrowseScreen";
 import { DestinationPanel } from "./screens/DestinationPanel";
 import { DoneScreen } from "./screens/DoneScreen";
 import { GuideScreen } from "./screens/GuideScreen";
@@ -31,7 +33,12 @@ import { copyReducer, INITIAL_COPY } from "./state/copy";
 import { destinationStatus, selectedEstimate, useDestination } from "./state/destination";
 
 type Phase = "loading" | "setup" | "running";
-type Screen = "home" | "not-covered" | "recap" | "transfer" | "done";
+type Screen = "home" | "browse" | "not-covered" | "recap" | "transfer" | "done";
+type From = "home" | "browse";
+
+/** Où en est « Parcourir » pour un téléphone : dossier ouvert et éléments choisis (par chemin). */
+type Browse = { serial: string; path: string; selected: ReadonlyMap<string, RemoteEntry> };
+const NOTHING_SELECTED: ReadonlyMap<string, RemoteEntry> = new Map();
 
 /** Suit les téléphones vus par adb, et depuis quand on attend sans téléphone. */
 function useDevices(enabled: boolean) {
@@ -95,6 +102,12 @@ export default function App() {
   const [report, setReport] = useState<CopyReport | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [from, setFrom] = useState<From>("home");
+  const [browse, setBrowse] = useState<Browse | null>(null);
+  // Un autre téléphone repart de zéro ; le même, rebranché, retrouve sa sélection.
+  const browsing = browse && browse.serial === readySerial ? browse : null;
+  const browsePath = browsing?.path ?? "/sdcard";
+  const browseSelected = browsing?.selected ?? NOTHING_SELECTED;
 
   // Événements du moteur de copie.
   useEffect(() => {
@@ -133,9 +146,10 @@ export default function App() {
   }
 
   /** Destination → nom du téléphone (une seule fois) → préparation → récapitulatif. */
-  async function backup(selection: Selection) {
+  async function backup(selection: Selection, origin: From) {
     if (!readySerial || preparing) return;
     setPrepError(null);
+    setFrom(origin);
     let dest = destination.path ?? (await destination.choose());
     if (!dest) return;
     let info = await destination.refresh(dest);
@@ -175,6 +189,8 @@ export default function App() {
     setScreen("transfer");
     try {
       await api.startBackup();
+      // Copie lancée : la sélection de « Parcourir » a servi.
+      if (from === "browse") updateBrowse({ selected: NOTHING_SELECTED });
     } catch (e) {
       setActionError(errorMessage(e));
       setScreen("recap");
@@ -194,6 +210,38 @@ export default function App() {
     } finally {
       setRetrying(false);
     }
+  }
+
+  function updateBrowse(change: Partial<Omit<Browse, "serial">>) {
+    if (!readySerial) return;
+    setBrowse((b) => {
+      const same = b?.serial === readySerial;
+      return {
+        serial: readySerial,
+        path: same ? b.path : "/sdcard",
+        selected: same ? b.selected : NOTHING_SELECTED,
+        ...change,
+      };
+    });
+  }
+
+  /** Choisir un dossier remplace ce qui était choisi à l'intérieur : il le contient déjà. */
+  function selectEntries(entries: RemoteEntry[], on: boolean) {
+    const next = new Map(browseSelected);
+    for (const e of entries) {
+      if (!on) next.delete(e.path);
+      else {
+        next.set(e.path, e);
+        if (e.kind === "dir") for (const p of [...next.keys()]) if (p.startsWith(`${e.path}/`)) next.delete(p);
+      }
+    }
+    updateBrowse({ selected: next });
+  }
+
+  function goTo(next: Screen) {
+    setPrepError(null);
+    setActionError(null);
+    setScreen(next);
   }
 
   function toggle(id: CategoryId) {
@@ -243,10 +291,23 @@ export default function App() {
           destination={prepared.dest}
           error={actionError}
           onStart={() => void startCopy()}
-          onBack={() => {
-            setActionError(null);
-            setScreen("home");
-          }}
+          onBack={() => goTo(from)}
+        />
+      );
+    else if (readySerial && readyInfo && screen === "browse")
+      content = (
+        <BrowseScreen
+          serial={readySerial}
+          sdCards={readyInfo.sdCards}
+          path={browsePath}
+          onNavigate={(path) => updateBrowse({ path })}
+          selected={browseSelected}
+          onSelect={selectEntries}
+          onClear={() => updateBrowse({ selected: NOTHING_SELECTED })}
+          onCopy={() => void backup({ kind: "paths", paths: [...browseSelected.keys()] }, "browse")}
+          onBack={() => goTo("home")}
+          busy={preparing}
+          error={prepError}
         />
       );
     else if (readySerial && readyInfo)
@@ -257,9 +318,9 @@ export default function App() {
           selected={selected}
           onToggle={toggle}
           onBackup={() =>
-            void backup({ kind: "categories", ids: CATEGORY_ORDER.filter((id) => selected.has(id)) })
+            void backup({ kind: "categories", ids: CATEGORY_ORDER.filter((id) => selected.has(id)) }, "home")
           }
-          onBrowse={() => {}}
+          onBrowse={() => goTo("browse")}
           onShowNotCovered={() => setScreen("not-covered")}
           busy={preparing}
           error={prepError}

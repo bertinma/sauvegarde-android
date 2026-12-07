@@ -33,9 +33,30 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 fs4 = "1.1.1"
 filetime = "0.2.30"
 keepawake = "0.6.1"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+base64 = "0.23.1"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
+# Les aperçus décodent des photos : en développement aussi, ces crates sont optimisées
+# (sinon une photo de 12 Mpx prend plusieurs secondes).
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.zune-core]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.gif]
+opt-level = 3
+[profile.dev.package.weezl]
+opt-level = 3
+
 [profile.release]
 codegen-units = 1
 lto = true

@@ -33,6 +33,9 @@ export const CATEGORY_ORDER: CategoryId[] = ["photos", "whatsapp", "documents", 
 export type CategorySize = { id: CategoryId; files: number; bytes: number; done: boolean };
 export type ScanEvent = CategorySize & { serial: string };
 
+export type EntryKind = "file" | "dir" | "symlink" | "other";
+export type RemoteEntry = { path: string; name: string; kind: EntryKind; size: number; mtime: number };
+
 export type FsKind = "fat" | "ex-fat" | "ntfs" | "apfs" | "hfs-plus" | { other: string };
 export type DestinationInfo = { free: number; fsKind: FsKind; phoneFolder: string | null; writable: boolean };
 export type Selection = { kind: "categories"; ids: CategoryId[] } | { kind: "paths"; paths: string[] };
@@ -76,6 +79,8 @@ export const api = {
   startWatch: () => invoke<void>("start_watch"),
   currentDevices: () => invoke<DeviceSnapshot[]>("current_devices"),
   scanCategories: (serial: string) => invoke<void>("scan_categories", { serial }),
+  listDir: (serial: string, path: string) => invoke<RemoteEntry[]>("list_dir", { serial, path }),
+  getThumbnail: (serial: string, entry: RemoteEntry) => invoke<string>("get_thumbnail", { serial, entry }),
   destinationInfo: (dest: string, serial: string) => invoke<DestinationInfo>("destination_info", { dest, serial }),
   setPhoneName: (dest: string, serial: string, name: string) =>
     invoke<string>("set_phone_name", { dest, serial, name }),

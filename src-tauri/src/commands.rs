@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -20,6 +22,7 @@ use crate::catalog::{self, CategoryId, CategorySize};
 use crate::error::AppError;
 use crate::setup::{self, SetupPhase};
 use crate::state::AppState;
+use crate::thumbs;
 use crate::watch::{DeviceSnapshot, spawn_watcher};
 
 pub(crate) fn data_dir(app: &AppHandle) -> Result<PathBuf, AppError> {
@@ -132,6 +135,46 @@ pub async fn scan_categories(app: AppHandle, state: State<'_, AppState>, serial:
     .await
     .map_err(AppError::internal)??;
     Ok(())
+}
+
+// ── Parcourir ─────────────────────────────────────────────────────────────────
+
+/// Contenu d'un dossier du téléphone, prêt à afficher.
+#[tauri::command]
+pub async fn list_dir(state: State<'_, AppState>, serial: String, path: String) -> Result<Vec<RemoteEntry>, AppError> {
+    let dev = connect(&state, &serial)?;
+    // Comme pour la copie : les données des applications restent cachées.
+    let skip = catalog::skip_prefixes(CategoryId::SdCard, &state.sd_cards(&serial));
+    tauri::async_runtime::spawn_blocking(move || {
+        catalog::list_visible(&dev, &path, &skip).map_err(|e| {
+            if e.is_disconnect() { e.into() } else { AppError::new("dir-unreadable", format!("{path} : {e}")) }
+        })
+    })
+    .await
+    .map_err(AppError::internal)?
+}
+
+/// Aperçu d'une image du téléphone, en `data:image/jpeg;base64,…`. Deux au plus en même temps.
+#[tauri::command]
+pub async fn get_thumbnail(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    serial: String,
+    entry: RemoteEntry,
+) -> Result<String, AppError> {
+    if !thumbs::is_previewable(&entry.name) {
+        return Err(AppError::new("read-failed", format!("pas une image : {}", entry.name)));
+    }
+    let dev = connect(&state, &serial)?;
+    let cache_dir = app.path().app_cache_dir().map_err(AppError::internal)?.join("thumbs");
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _permit = state.previews.acquire();
+        thumbs::thumbnail(&dev, &entry, &cache_dir)
+    })
+    .await
+    .map_err(AppError::internal)??;
+    Ok(format!("data:image/jpeg;base64,{}", STANDARD.encode(bytes)))
 }
 
 // ── Préparation d'une sauvegarde ──────────────────────────────────────────────
@@ -394,6 +437,49 @@ mod tests {
                 "{:?}",
                 prepared.rejected
             );
+        }
+    }
+
+    /// « Parcourir » sur l'émulateur : liste de DCIM/Camera, trois aperçus, puis copie de ces trois fichiers.
+    #[test]
+    #[ignore]
+    fn live_browse_previews_then_copy_selection() {
+        let adb = std::env::var("ADB_PATH").expect("ADB_PATH");
+        let serial = std::env::var("ADB_SERIAL").expect("ADB_SERIAL");
+        let server = Arc::new(AdbServer::new(adb.into()));
+        server.ensure_started().unwrap();
+        let dev = AdbDevice::connect(server, &serial).unwrap();
+        let skip = catalog::skip_prefixes(CategoryId::SdCard, &[]);
+
+        let root = catalog::list_visible(&dev, "/sdcard", &skip).unwrap();
+        let names: Vec<&str> = root.iter().map(|e| e.name.as_str()).collect();
+        eprintln!("/sdcard : {names:?}");
+        assert!(names.contains(&"DCIM") && !names.iter().any(|n| n.starts_with('.')));
+        let android = catalog::list_visible(&dev, "/sdcard/Android", &skip).unwrap();
+        assert!(android.iter().all(|e| e.name != "data" && e.name != "obb"), "{android:?}");
+
+        let camera = catalog::list_visible(&dev, "/sdcard/DCIM/Camera", &skip).unwrap();
+        let picked: Vec<_> = camera.iter().filter(|e| thumbs::is_previewable(&e.name)).take(3).cloned().collect();
+        assert_eq!(picked.len(), 3, "{camera:?}");
+        let cache = tempfile::tempdir().unwrap();
+        for e in &picked {
+            let started = Instant::now();
+            let jpeg = thumbs::thumbnail(&dev, e, cache.path()).unwrap();
+            let img = image::load_from_memory(&jpeg).unwrap();
+            eprintln!("{} : {}×{} en {:?}", e.name, img.width(), img.height(), started.elapsed());
+            assert!(img.width() <= 256 && img.height() <= 256);
+        }
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 3);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = picked.iter().map(|e| e.path.clone()).collect();
+        let (plan, prepared) = prepare(&dev, &serial, tmp.path(), Selection::Paths { paths }, &[], "Test").unwrap();
+        assert_eq!(prepared.to_copy_files, 3);
+        let report = run_copy(&dev, &plan, &CopyControl::default(), &NoReconnect, &mut |_| {});
+        assert_eq!(report.copied_files, 3, "{report:?}");
+        for e in &picked {
+            let local = tmp.path().join(&prepared.phone_folder).join("DCIM/Camera").join(&e.name);
+            assert_eq!(std::fs::metadata(&local).unwrap().len(), e.size, "{}", local.display());
         }
     }
 

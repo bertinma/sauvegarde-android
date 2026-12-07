@@ -1,4 +1,5 @@
 import { formatBytes } from "../format";
+import { FolderIcon } from "../icons";
 import { fr } from "../i18n/fr";
 import type { DestinationStatus } from "../state/destination";
 
@@ -13,20 +14,6 @@ type Props = {
 /** Dernier dossier du chemin, pour l'afficher en gros. */
 export function folderName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-}
-
-function FolderIcon() {
-  return (
-    <svg className="folder-icon" viewBox="0 0 32 26" aria-hidden="true">
-      <path
-        d="M2 5a2 2 0 0 1 2-2h8l3 3h13a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"
-        fill="var(--papier)"
-        stroke="var(--encre)"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
 }
 
 function StatusLine({ status }: { status: DestinationStatus }) {

@@ -153,6 +153,25 @@ export const fr = {
 
   browse: {
     title: "Parcourir le téléphone",
+    intro: "Ouvre les dossiers et coche ce que tu veux copier.",
+    phoneRoot: "Mémoire du téléphone",
+    sdRoot: (id: string, several: boolean) => (several ? `Carte SD ${id}` : "Carte SD"),
+    places: "Emplacements",
+    breadcrumb: "Dossier ouvert",
+    loading: "Ouverture du dossier…",
+    empty: "Ce dossier est vide.",
+    choose: (name: string) => `Choisir « ${name} »`,
+    open: (name: string) => `Ouvrir le dossier « ${name} »`,
+    inChosenFolder: "Déjà compris dans un dossier choisi",
+    chooseAll: "Tout choisir dans ce dossier",
+    removeAll: "Tout enlever dans ce dossier",
+    selected: (n: number) =>
+      n === 0
+        ? "Rien de choisi pour l'instant"
+        : `${n.toLocaleString("fr-FR")} ${n > 1 ? "éléments choisis" : "élément choisi"}`,
+    clear: "Tout désélectionner",
+    copy: "Copier la sélection",
+    back: "Retour à l'accueil",
   },
 
   transfer: {
@@ -250,6 +269,7 @@ export const fr = {
       "Ce fichier fait plus de 4 Go : ce disque (format FAT32) ne peut pas le recevoir.",
     "bad-name": "Le disque de destination refuse le nom de ce fichier.",
     "too-big": "Ce fichier est trop gros pour afficher un aperçu.",
+    "dir-unreadable": "Ce dossier ne peut pas être ouvert. Choisis-en un autre.",
     internal: "Quelque chose s'est mal passé. Réessaie ; si ça recommence, ferme l'application et rouvre-la.",
   },
 };

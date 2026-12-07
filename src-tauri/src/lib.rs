@@ -5,6 +5,7 @@ mod commands;
 mod error;
 mod setup;
 mod state;
+mod thumbs;
 mod watch;
 
 use tauri::{Manager, RunEvent};
@@ -22,6 +23,8 @@ pub fn run() {
             commands::start_watch,
             commands::current_devices,
             commands::scan_categories,
+            commands::list_dir,
+            commands::get_thumbnail,
             commands::destination_info,
             commands::set_phone_name,
             commands::prepare_backup,
