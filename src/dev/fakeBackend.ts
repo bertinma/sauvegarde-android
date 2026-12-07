@@ -1,6 +1,7 @@
 // Faux backend pour regarder l'interface dans un navigateur (développement seulement).
 // Chargé par main.tsx quand la page n'est pas ouverte dans Tauri : `npm run dev`, puis
-// http://localhost:1420/?telephone=pret|aucun|refuse
+// http://localhost:1420/?telephone=pret|aucun|refuse (&maj=oui|erreur pour le bandeau de mise à jour)
+import type { Channel } from "@tauri-apps/api/core";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { CategoryId, CopyReport, DeviceSnapshot, PreparedBackup, RemoteEntry } from "../api";
@@ -163,6 +164,21 @@ function simulateCopy(prepared: PreparedBackup, dest: string, cancelled: () => b
   }, 250);
 }
 
+/** Mise à jour inventée : `?maj=oui` en annonce une, `?maj=erreur` la fait échouer au téléchargement. */
+const UPDATE = new URLSearchParams(location.search).get("maj");
+
+async function fakeUpdateDownload(send: (event: unknown) => void) {
+  if (UPDATE === "erreur") throw "réseau coupé";
+  const total = 9 * MB;
+  send({ event: "Started", data: { contentLength: total } });
+  for (let done = 0; done < total; done += MB) {
+    await new Promise((r) => setTimeout(r, 300));
+    send({ event: "Progress", data: { chunkLength: MB } });
+  }
+  send({ event: "Finished" });
+  return 2;
+}
+
 export function installFakeBackend() {
   const names = new Map<string, string>();
   let picks = 0;
@@ -267,6 +283,17 @@ export function installFakeBackend() {
           lastPrepared = { result, dest };
           return later(600, result);
         }
+        case "plugin:updater|check":
+          return later(800, UPDATE ? { rid: 1, currentVersion: "0.1.0", version: "0.2.0", rawJson: {} } : null);
+        case "plugin:updater|download":
+          return fakeUpdateDownload((a.onEvent as Channel<unknown>).onmessage);
+        case "plugin:updater|install":
+          return later(500, null);
+        case "plugin:process|restart":
+          location.reload();
+          return null;
+        case "plugin:resources|close":
+          return null;
         case "plugin:opener|reveal_item_in_dir":
           console.info("faux backend : ouverture du dossier", args);
           return null;

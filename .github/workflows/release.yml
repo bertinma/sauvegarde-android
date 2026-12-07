@@ -1,0 +1,65 @@
+# À chaque tag v* : installateurs Mac (universel) et Windows, dans un brouillon de Release,
+# avec latest.json pour les mises à jour automatiques. Le brouillon est publié à la main.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            args: --target universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - os: windows-latest
+            args: ""
+            rust-targets: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Dépendances
+        run: npm ci
+
+      # Sans clé publique, les versions installées ne pourraient pas vérifier la mise à jour.
+      - name: Clé publique des mises à jour
+        shell: bash
+        run: |
+          node -e "process.exit(require('./src-tauri/tauri.conf.json').plugins.updater.pubkey ? 0 : 1)"
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Sauvegarde Android ${{ github.ref_name }}
+          releaseBody: |
+            Mac : télécharge le fichier .dmg. Windows : télécharge le fichier -setup.exe.
+            Au premier lancement, suis les explications du README pour ouvrir l'application.
+          releaseDraft: true
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }}

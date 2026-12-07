@@ -246,8 +246,16 @@ export const fr = {
   },
 
   update: {
-    available: "Une nouvelle version est disponible.",
+    available: "Une nouvelle version de l'application est disponible.",
     install: "Mettre à jour",
+    later: "Plus tard",
+    downloading: (percent: number | null) =>
+      percent === null ? "Téléchargement de la mise à jour…" : `Téléchargement de la mise à jour : ${percent} %`,
+    ready: "La mise à jour est prête. L'application va redémarrer.",
+    readyWaiting: "La mise à jour est prête.",
+    restart: "Redémarrer l'application",
+    failed: "La mise à jour n'a pas pu être installée. Tu peux réessayer plus tard.",
+    retry: "Réessayer",
   },
 
   errors: {

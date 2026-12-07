@@ -28,6 +28,7 @@ import { PhoneNameDialog } from "./screens/PhoneNameDialog";
 import { RecapScreen } from "./screens/RecapScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 import { TransferScreen } from "./screens/TransferScreen";
+import { UpdateBanner } from "./screens/UpdateBanner";
 import { connectionView } from "./state/connection";
 import { copyReducer, INITIAL_COPY } from "./state/copy";
 import { destinationStatus, selectedEstimate, useDestination } from "./state/destination";
@@ -339,6 +340,7 @@ export default function App() {
   return (
     <>
       <header className="app-bar">{fr.appName}</header>
+      <UpdateBanner busy={screen === "transfer"} />
       {content}
       {askName && readyInfo && (
         <PhoneNameDialog

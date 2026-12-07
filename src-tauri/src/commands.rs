@@ -354,7 +354,7 @@ pub fn start_backup(app: AppHandle, state: State<'_, AppState>) -> Result<(), Ap
             .idle(true)
             .reason("Sauvegarde en cours")
             .app_name("Sauvegarde Android")
-            .app_reverse_domain("fr.sauvegardeandroid.app")
+            .app_reverse_domain("fr.sauvegardeandroid.desktop")
             .create()
             .map_err(|e| log::warn!("mise en veille non bloquée : {e}"))
             .ok();
