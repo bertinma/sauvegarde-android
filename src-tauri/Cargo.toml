@@ -1,6 +1,6 @@
 [package]
 name = "adb-transfer"
-version = "0.1.0"
+version = "0.1.1"
 description = "Sauvegarde Android : copier les fichiers d'un téléphone Android vers un ordinateur"
 authors = []
 edition = "2024"
