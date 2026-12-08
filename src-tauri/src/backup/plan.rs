@@ -191,8 +191,9 @@ mod tests {
     fn plan(files: &[RemoteEntry], fs: &MemFs) -> CopyPlan {
         plan_copy("S", files, Path::new("/dest/Tel"), &[], fs, today())
     }
-    fn locals(p: &CopyPlan) -> Vec<String> {
-        p.jobs.iter().map(|j| j.local.to_string_lossy().into_owned()).collect()
+    /// Comparés comme chemins, pas comme texte : Windows les écrit avec `\`.
+    fn locals(p: &CopyPlan) -> Vec<PathBuf> {
+        p.jobs.iter().map(|j| j.local.clone()).collect()
     }
 
     #[test]
@@ -224,7 +225,7 @@ mod tests {
     fn different_size_keeps_old_and_writes_version() {
         let fs = MemFs::default().with("/dest/Tel/DCIM/IMG_1.jpg", 10);
         let p = plan(&[file("/sdcard/DCIM/IMG_1.jpg", 12)], &fs);
-        assert_eq!(locals(&p), ["/dest/Tel/DCIM/IMG_1 (version du 2026-12-07).jpg"]);
+        assert_eq!(locals(&p), ["/dest/Tel/DCIM/IMG_1 (version du 2026-12-07).jpg"].map(PathBuf::from));
         assert_eq!(p.jobs[0].remote, "/sdcard/DCIM/IMG_1.jpg");
     }
 
@@ -234,7 +235,7 @@ mod tests {
             .with("/dest/Tel/DCIM/IMG_1.jpg", 10)
             .with("/dest/Tel/DCIM/IMG_1 (version du 2026-12-07).jpg", 12);
         let p = plan(&[file("/sdcard/DCIM/IMG_1.jpg", 14)], &fs);
-        assert_eq!(locals(&p), ["/dest/Tel/DCIM/IMG_1 (version du 2026-12-07, 2).jpg"]);
+        assert_eq!(locals(&p), ["/dest/Tel/DCIM/IMG_1 (version du 2026-12-07, 2).jpg"].map(PathBuf::from));
     }
 
     #[test]
@@ -264,6 +265,7 @@ mod tests {
                 "/dest/Tel/Download/a_b.txt",
                 "/dest/Tel/Download/a_b (2).txt",
             ]
+            .map(PathBuf::from)
         );
         assert_eq!(p.jobs[3].remote, "/sdcard/Download/a_b.txt");
         // Deuxième sauvegarde sur le résultat : tout est déjà là.
@@ -280,7 +282,7 @@ mod tests {
     fn sd_card_and_unknown_roots() {
         let files = [file("/storage/1A2B-3C4D/DCIM/b.jpg", 5), file("/data/local/x", 1)];
         let p = plan_copy("S", &files, Path::new("/dest/Tel"), &["1A2B-3C4D".into()], &MemFs::default(), today());
-        assert_eq!(locals(&p), ["/dest/Tel/Carte SD/DCIM/b.jpg"]);
+        assert_eq!(locals(&p), ["/dest/Tel/Carte SD/DCIM/b.jpg"].map(PathBuf::from));
     }
 
     #[test]

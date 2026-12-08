@@ -87,7 +87,12 @@ pub fn fs_kind(_path: &Path) -> FsKind {
 }
 
 /// Espace disponible pour l'utilisateur sur le disque qui contient `path`.
+/// Espace libre sur le disque qui contient le dossier `path`, qui doit exister : sans cette
+/// vérification, Windows répondrait pour le disque même si le dossier a disparu.
 pub fn free_space(path: &Path) -> std::io::Result<u64> {
+    if !path.is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} introuvable", path.display())));
+    }
     fs4::available_space(path)
 }
 
