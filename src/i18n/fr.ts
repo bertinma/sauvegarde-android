@@ -272,7 +272,8 @@ export const fr = {
     "dest-unavailable":
       "Le dossier de destination n'est plus accessible. Vérifie que le disque est bien branché.",
     "dest-readonly":
-      "Impossible d'écrire sur ce disque. Sur Mac, les disques formatés pour Windows (NTFS) sont en lecture seule.",
+      "Impossible d'écrire sur ce disque. Sur Mac, les disques formatés pour Windows (NTFS) sont en lecture seule : " +
+      "choisis un autre disque ou un autre dossier.",
     "dest-full": "Le disque de destination est plein. Libère de la place ou choisis un autre disque.",
     "too-big-for-fat":
       "Ce fichier fait plus de 4 Go : ce disque (format FAT32) ne peut pas le recevoir.",

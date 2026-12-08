@@ -34,6 +34,9 @@ impl AdbError {
                     | ErrorKind::BrokenPipe
                     | ErrorKind::TimedOut
                     | ErrorKind::WouldBlock
+                    // Plus de serveur adb sur le port 5037 (tué par un autre adb) : il redémarre.
+                    | ErrorKind::ConnectionRefused
+                    | ErrorKind::NotConnected
             ),
             AdbError::Fail(m) => {
                 let m = m.to_lowercase();

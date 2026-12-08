@@ -66,6 +66,13 @@ impl AdbDevice {
         let v2 = has("ls_v2") && has("stat_v2");
         Ok(Self { server, serial: serial.to_string(), v2 })
     }
+
+    /// Pour les tests en direct : parler comme à un Android 10 ou plus ancien (sync v1).
+    #[cfg(test)]
+    pub(crate) fn with_sync_v1(mut self) -> Self {
+        self.v2 = false;
+        self
+    }
 }
 
 impl Device for AdbDevice {

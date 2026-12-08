@@ -38,8 +38,10 @@ pub fn load(dest: &Path) -> PhoneRegistry {
     }
 }
 
+/// Nettoyé à la lecture : un registre modifié à la main (`"/Users/x"`, `".."`) ne doit pas
+/// faire écrire la sauvegarde hors du dossier choisi.
 pub fn folder_for(reg: &PhoneRegistry, serial: &str) -> Option<String> {
-    reg.phones.get(serial).cloned()
+    reg.phones.get(serial).map(|folder| sanitize_component(folder))
 }
 
 /// Dossier du téléphone : celui déjà enregistré, sinon `wanted` nettoyé et rendu unique
@@ -88,6 +90,22 @@ mod tests {
         assert_eq!(assign(&mut reg, "s7", "Papa: vieux"), "Papa_ vieux");
         assert_eq!(folder_for(&reg, "s2").as_deref(), Some("Fairphone FP4 (2)"));
         assert_eq!(folder_for(&reg, "inconnu"), None);
+    }
+
+    #[test]
+    fn a_hand_edited_folder_stays_inside_the_destination() {
+        let mut reg = PhoneRegistry::default();
+        reg.phones.insert("s1".into(), "/Users/papa".into());
+        reg.phones.insert("s2".into(), "..".into());
+        reg.phones.insert("s3".into(), "Fairphone FP4".into());
+        for serial in ["s1", "s2", "s3"] {
+            let folder = folder_for(&reg, serial).unwrap();
+            let path = Path::new("/dest").join(&folder);
+            assert_eq!(path.parent(), Some(Path::new("/dest")), "{folder}");
+            assert_ne!(path.file_name().unwrap(), "..", "{folder}");
+            assert_eq!(assign(&mut reg, serial, "Autre"), folder);
+        }
+        assert_eq!(folder_for(&reg, "s3").as_deref(), Some("Fairphone FP4"));
     }
 
     #[test]

@@ -234,14 +234,21 @@ enum Failure {
     Cancelled,
     /// La destination ne répond plus : toute la copie s'arrête.
     Local(&'static str),
-    /// Le disque refuse ce nom de fichier : seul ce fichier est en échec.
-    BadName,
+    /// Le disque refuse ce fichier-là (nom interdit, 4 Go ou plus sur FAT32) : seul ce fichier
+    /// est en échec, avec cette raison.
+    Refused(&'static str),
     Remote(AdbError),
 }
 
 fn local_failure(e: io::Error, what: &str, path: &Path) -> Failure {
     log::warn!("{what} {} : {e}", path.display());
-    if e.kind() == io::ErrorKind::InvalidFilename { Failure::BadName } else { Failure::Local(dest_error_code(&e)) }
+    match e.kind() {
+        io::ErrorKind::InvalidFilename => Failure::Refused("bad-name"),
+        // Le contrôle d'avant la copie écarte ces fichiers, sauf quand Android 10 ou plus
+        // ancien donne une taille tronquée à 32 bits : FAT32 les refuse alors en cours d'écriture.
+        io::ErrorKind::FileTooLarge => Failure::Refused("too-big-for-fat"),
+        _ => Failure::Local(dest_error_code(&e)),
+    }
 }
 
 /// Racine du stockage qui contient `remote` : la mémoire du téléphone ou une carte SD.
@@ -266,6 +273,12 @@ fn wait_storage(dev: &dyn Device, remote: &str, cancel: &AtomicBool) -> bool {
         }
         std::thread::sleep(STORAGE_POLL);
     }
+}
+
+/// Le dossier choisi (celui qui contient le dossier du téléphone) a disparu : disque débranché.
+/// Sur Mac, recréer `/Volumes/DISQUE` est refusé, ce qui ressemblerait à un disque en lecture seule.
+fn destination_gone(plan: &CopyPlan) -> bool {
+    plan.phone_root.parent().is_some_and(|dest| !dest.exists())
 }
 
 /// Crée `dir` et ses parents ; renvoie ceux qui n'existaient pas, du plus haut au plus bas.
@@ -395,11 +408,11 @@ pub fn run_copy(
                     break 'jobs;
                 }
                 Err(Failure::Local(code)) => {
-                    report.stopped = Some(code);
+                    report.stopped = Some(if destination_gone(plan) { "dest-unavailable" } else { code });
                     break 'jobs;
                 }
-                Err(Failure::BadName) => {
-                    fail(&mut report, &mut meter, emit, "bad-name");
+                Err(Failure::Refused(reason)) => {
+                    fail(&mut report, &mut meter, emit, reason);
                     break;
                 }
                 Err(Failure::Remote(e)) if e.is_disconnect() => {
@@ -749,6 +762,47 @@ mod tests {
         assert!(part_files(tmp.path()).is_empty());
     }
 
+    /// Le serveur adb s'arrête entre deux fichiers : la copie se met en pause au lieu de
+    /// marquer chaque fichier suivant en échec.
+    struct ServerRestarts {
+        inner: MemDevice,
+        refused: AtomicUsize,
+    }
+    impl Device for ServerRestarts {
+        fn serial(&self) -> &str {
+            self.inner.serial()
+        }
+        fn list(&self, dir: &str) -> Result<Vec<RemoteEntry>, AdbError> {
+            self.inner.list(dir)
+        }
+        fn stat(&self, path: &str) -> Result<Option<RemoteStat>, AdbError> {
+            self.inner.stat(path)
+        }
+        fn pull(&self, path: &str, sink: &mut dyn Write, on_bytes: &mut dyn FnMut(u64)) -> Result<u64, AdbError> {
+            if self.refused.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+                return Err(AdbError::Io(std::io::ErrorKind::ConnectionRefused.into()));
+            }
+            self.inner.pull(path, sink, on_bytes)
+        }
+        fn shell(&self, cmd: ReadOnlyCmd) -> Result<String, AdbError> {
+            self.inner.shell(cmd)
+        }
+    }
+
+    #[test]
+    fn a_stopped_adb_server_pauses_the_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner = MemDevice::new("S").with_file("/sdcard/a", b"a", MTIME).with_file("/sdcard/b", b"b", MTIME);
+        let dev = ServerRestarts { inner, refused: AtomicUsize::new(1) };
+        let plan = plan_for(tmp.path(), &[entry("/sdcard/a", 1), entry("/sdcard/b", 1)]);
+        let reconnect = FakeReconnect::new(true);
+        let (report, events) = run(&dev, &plan, &reconnect);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(report.copied_files, 2);
+        assert!(events.contains(&EngineEvent::Paused));
+        assert_eq!(reconnect.calls.load(Ordering::SeqCst), 1);
+    }
+
     #[test]
     fn cuts_that_never_get_further_give_up_after_three_tries() {
         let tmp = tempfile::tempdir().unwrap();
@@ -790,6 +844,25 @@ mod tests {
         assert_eq!(report.stopped, Some("dest-unavailable"));
         assert_eq!(report.copied_files, 0);
         assert!(report.failed.is_empty());
+    }
+
+    /// Disque débranché entre deux fichiers, sur Mac : recréer `/Volumes/DISQUE` est refusé
+    /// (`/Volumes` appartient au système). Ce n'est pas un disque « en lecture seule ».
+    #[cfg(unix)]
+    #[test]
+    fn an_unplugged_disk_is_reported_as_unavailable_not_read_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let volumes = tmp.path().join("Volumes");
+        let disk = volumes.join("DISQUE");
+        std::fs::create_dir_all(&disk).unwrap();
+        let dev = MemDevice::new("S").with_file("/sdcard/DCIM/a.jpg", b"a", MTIME);
+        let plan = plan_for(&disk.join("Tel"), &[entry("/sdcard/DCIM/a.jpg", 1)]);
+        std::fs::remove_dir(&disk).unwrap();
+        std::fs::set_permissions(&volumes, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let (report, _) = run(&dev, &plan, &FakeReconnect::new(true));
+        std::fs::set_permissions(&volumes, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(report.stopped, Some("dest-unavailable"));
     }
 
     #[test]
@@ -841,6 +914,20 @@ mod tests {
         assert_eq!(report.copied_files, 0);
         assert!(!tmp.path().join("a").exists());
         assert!(part_files(tmp.path()).is_empty());
+    }
+
+    #[test]
+    fn a_file_the_disk_refuses_fails_alone() {
+        let refused = |kind: std::io::ErrorKind| match local_failure(kind.into(), "écriture de", Path::new("/d/a")) {
+            Failure::Refused(reason) => Some(reason),
+            _ => None,
+        };
+        assert_eq!(refused(std::io::ErrorKind::InvalidFilename), Some("bad-name"));
+        // Une vidéo de plus de 4 Go que le contrôle d'avant la copie n'a pas vue (taille
+        // tronquée à 32 bits par Android 10 ou plus ancien) : FAT32 la refuse en cours d'écriture.
+        assert_eq!(refused(std::io::ErrorKind::FileTooLarge), Some("too-big-for-fat"));
+        assert_eq!(refused(std::io::ErrorKind::StorageFull), None);
+        assert_eq!(refused(std::io::ErrorKind::PermissionDenied), None);
     }
 
     #[test]

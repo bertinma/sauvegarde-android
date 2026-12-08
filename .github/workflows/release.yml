@@ -30,9 +30,21 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust-targets }}
+      # La version de Rust est celle de rust-toolchain.toml : c'est à elle qu'il faut ajouter
+      # les deux cibles du Mac universel (pas à « stable », que la construction n'utilise pas).
+      - name: Rust
+        shell: bash
+        env:
+          TARGETS: ${{ matrix.rust-targets }}
+        run: |
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+          if [ -n "$TARGETS" ]; then
+            IFS=, read -ra list <<< "$TARGETS"
+            rustup target add --toolchain "$channel" "${list[@]}"
+          fi
+          rustc --version
+          rustup target list --installed
 
       - uses: Swatinem/rust-cache@v2
         with:

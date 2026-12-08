@@ -30,7 +30,13 @@ pub fn walk(
     if is_skipped(root, skip) {
         return Ok(());
     }
-    let Some(st) = dev.stat(root)? else { return Ok(()) };
+    let Some(mut st) = dev.stat(root)? else { return Ok(()) };
+    // En sync v1 (Android 10 ou plus ancien), `STAT` ne suit pas les liens, et `/sdcard` en
+    // est un. Avec une barre finale, le téléphone suit le lien jusqu'au dossier.
+    if st.kind == EntryKind::Symlink {
+        let Some(target) = dev.stat(&format!("{root}/"))? else { return Ok(()) };
+        st = target;
+    }
     if st.kind == EntryKind::File {
         let name = root.rsplit('/').next().unwrap_or(root).to_string();
         visit(&RemoteEntry { path: root.to_string(), name, kind: st.kind, size: st.size, mtime: st.mtime });
@@ -144,9 +150,79 @@ mod tests {
     use crate::adb::AdbError;
     use crate::adb::device::{Device, ReadOnlyCmd};
     use crate::adb::mem::MemDevice;
-    use crate::adb::types::{RemoteEntry, RemoteStat};
+    use crate::adb::types::{EntryKind, RemoteEntry, RemoteStat};
     use crate::catalog::categories::CategoryId;
     use std::sync::atomic::AtomicBool;
+
+    /// Comme adbd en sync v1 (Android 10 ou plus ancien) : `STAT` est un `lstat`, donc
+    /// `/sdcard`, un lien vers `/storage/self/primary`, apparaît comme un lien ; avec une
+    /// barre finale, le lien est suivi.
+    struct LinkedSdcard(MemDevice);
+    impl Device for LinkedSdcard {
+        fn serial(&self) -> &str {
+            self.0.serial()
+        }
+        fn list(&self, dir: &str) -> Result<Vec<RemoteEntry>, AdbError> {
+            self.0.list(dir)
+        }
+        fn stat(&self, path: &str) -> Result<Option<RemoteStat>, AdbError> {
+            match path {
+                "/sdcard" => Ok(Some(RemoteStat { kind: EntryKind::Symlink, size: 21, mtime: 0 })),
+                "/sdcard/" => self.0.stat("/sdcard"),
+                _ => self.0.stat(path),
+            }
+        }
+        fn pull(&self, path: &str, sink: &mut dyn std::io::Write, on: &mut dyn FnMut(u64)) -> Result<u64, AdbError> {
+            self.0.pull(path, sink, on)
+        }
+        fn shell(&self, cmd: ReadOnlyCmd) -> Result<String, AdbError> {
+            self.0.shell(cmd)
+        }
+    }
+
+    #[test]
+    fn a_linked_storage_root_is_followed() {
+        let dev = LinkedSdcard(MemDevice::new("S").with_file("/sdcard/Telegram/a.jpg", b"abc", 1));
+        let mut seen = Vec::new();
+        walk(&dev, "/sdcard", &[], &AtomicBool::new(false), &mut |e| seen.push(e.path.clone())).unwrap();
+        assert_eq!(seen, ["/sdcard/Telegram/a.jpg"]);
+    }
+
+    /// Serveur adb arrêté en plein parcours (tué par un autre adb, par exemple) : plus rien
+    /// ne répond sur le port 5037.
+    struct ServerGone(MemDevice);
+    impl Device for ServerGone {
+        fn serial(&self) -> &str {
+            self.0.serial()
+        }
+        fn list(&self, dir: &str) -> Result<Vec<RemoteEntry>, AdbError> {
+            if dir == "/sdcard" {
+                self.0.list(dir)
+            } else {
+                Err(AdbError::Io(std::io::ErrorKind::ConnectionRefused.into()))
+            }
+        }
+        fn stat(&self, path: &str) -> Result<Option<RemoteStat>, AdbError> {
+            self.0.stat(path)
+        }
+        fn pull(&self, path: &str, sink: &mut dyn std::io::Write, on: &mut dyn FnMut(u64)) -> Result<u64, AdbError> {
+            self.0.pull(path, sink, on)
+        }
+        fn shell(&self, cmd: ReadOnlyCmd) -> Result<String, AdbError> {
+            self.0.shell(cmd)
+        }
+    }
+
+    #[test]
+    fn a_stopped_adb_server_ends_the_walk_instead_of_skipping_folders() {
+        let dev = ServerGone(MemDevice::new("S").with_file("/sdcard/a.txt", b"a", 1).with_file(
+            "/sdcard/DCIM/b.jpg",
+            b"b",
+            1,
+        ));
+        let result = walk(&dev, "/sdcard", &[], &AtomicBool::new(false), &mut |_| {});
+        assert!(result.is_err_and(|e| e.is_disconnect()), "un parcours incomplet ne doit pas passer pour fini");
+    }
 
     fn paths(mut v: Vec<RemoteEntry>) -> Vec<String> {
         let mut p: Vec<String> = v.drain(..).map(|e| e.path).collect();
@@ -298,6 +374,17 @@ mod tests {
     #[test]
     #[ignore]
     fn live_emulator_scan_covers_every_user_file() {
+        live_scan_matches_find(false);
+    }
+
+    /// Comme un Android 10 ou plus ancien : en sync v1, `STAT` ne suit pas le lien `/sdcard`.
+    #[test]
+    #[ignore]
+    fn live_emulator_scan_in_sync_v1_covers_every_user_file() {
+        live_scan_matches_find(true);
+    }
+
+    fn live_scan_matches_find(sync_v1: bool) {
         use crate::adb::device::AdbDevice;
         use crate::adb::server::AdbServer;
         use std::sync::Arc;
@@ -305,7 +392,10 @@ mod tests {
         let serial = std::env::var("ADB_SERIAL").expect("ADB_SERIAL");
         let server = Arc::new(AdbServer::new(adb.into()));
         server.ensure_started().unwrap();
-        let dev = AdbDevice::connect(server.clone(), &serial).unwrap();
+        let mut dev = AdbDevice::connect(server.clone(), &serial).unwrap();
+        if sync_v1 {
+            dev = dev.with_sync_v1();
+        }
         let mut last = std::collections::HashMap::new();
         scan_categories(&dev, &[], &AtomicBool::new(false), &mut |s| {
             last.insert(s.id, s);
