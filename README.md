@@ -1,3 +1,5 @@
+<img src="docs/logo/logo.svg" width="112" alt="">
+
 # Sauvegarde Android
 
 Copier les photos, vidéos et documents d'un téléphone Android vers un ordinateur ou un disque dur externe, sans taper la moindre commande. Pour Mac et Windows.

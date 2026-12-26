@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" role="img" aria-label="Sauvegarde Android">
+  <!-- Pour 16 px : la copie seule, calée sur la grille (1 pixel = 6,25). -->
+  <rect width="100" height="100" rx="22.5" fill="#e8ede4"/>
+  <g stroke="#1e2a22" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="28.125" y="15.625" width="43.75" height="68.75" rx="8" fill="#f4c430" stroke-width="6.25"/>
+    <path d="M40.5 53l6 6 13-15.5" fill="none" stroke-width="8.5"/>
+  </g>
+</svg>
